@@ -34,6 +34,7 @@ foundation.
 - [x] Sidebar: Other Locations and Network
 - [ ] Sidebar: bookmarks, mounted drives, and removable media
 - [x] Global persisted view and search settings
+- [x] Custom CSS theme file picker in Settings
 - [x] Settings window and About dialog
 - [ ] Per-folder view preferences
 

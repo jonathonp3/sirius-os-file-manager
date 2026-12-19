@@ -21,6 +21,9 @@
   </categories>
   <url type="homepage">https://github.com/jonathonp3/sirius-os-file-manager</url>
   <releases>
+    <release version="0.1.5" date="2026-12-19">
+      <description><p>Add a custom CSS theme file picker to Settings, with immediate application and a reset-to-system option.</p></description>
+    </release>
     <release version="0.1.4" date="2026-12-19">
       <description><p>Add a Settings window for persisted view/search preferences and an About window with Vela version, developer, website, and license information.</p></description>
     </release>

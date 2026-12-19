@@ -23,6 +23,7 @@ Early development. The initial 0.1 foundation currently provides:
 - AppImage packaging and GitHub latest-release workflow for Gearlever
 - Settings window for persisted hidden-file, folder-first, icon-view, and search-index defaults
 - About window with version, developer, website, and license information
+- Optional custom CSS theme file picker in Settings
 - Folder-first sorting option, hidden-file toggle, short timestamps, file type/size details
 - Double-click opens folders in Vela and files in the default application
 - Home, common XDG folders, Other Locations, Network, and Trash sidebar shortcuts

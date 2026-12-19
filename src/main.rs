@@ -165,6 +165,7 @@ struct AppState {
     sidebar: gtk::ListBox,
     connections: RefCell<ConnectionStore>,
     settings: RefCell<Settings>,
+    theme_provider: gtk::CssProvider,
     hidden_toggle: gtk::CheckButton,
     folders_toggle: gtk::CheckButton,
     icons_toggle: gtk::CheckButton,
@@ -191,6 +192,19 @@ fn build_ui(application: &adw::Application) {
         .default_height(720)
         .build();
     let settings = Settings::load();
+    let theme_provider = gtk::CssProvider::new();
+    if let Some(path) = settings.theme_path.as_deref() {
+        if std::path::Path::new(path).is_file() {
+            theme_provider.load_from_path(path);
+        }
+    }
+    if let Some(display) = gtk::gdk::Display::default() {
+        gtk::style_context_add_provider_for_display(
+            &display,
+            &theme_provider,
+            gtk::STYLE_PROVIDER_PRIORITY_APPLICATION,
+        );
+    }
 
     let header = adw::HeaderBar::new();
     let back_button = gtk::Button::from_icon_name("go-previous-symbolic");
@@ -562,6 +576,7 @@ fn build_ui(application: &adw::Application) {
         sidebar: sidebar.clone(),
         connections: RefCell::new(connections),
         settings: RefCell::new(settings),
+        theme_provider: theme_provider.clone(),
         hidden_toggle: hidden_toggle.clone(),
         folders_toggle: folders_toggle.clone(),
         icons_toggle: icons_toggle.clone(),
@@ -1193,6 +1208,48 @@ impl AppState {
         let _ = self.settings.borrow().save();
     }
 
+    fn apply_theme(&self) {
+        let path = self.settings.borrow().theme_path.clone();
+        if let Some(path) = path.filter(|path| std::path::Path::new(path).is_file()) {
+            self.theme_provider.load_from_path(path);
+        } else {
+            self.theme_provider.load_from_string("");
+        }
+    }
+
+    fn reset_theme(self: &Rc<Self>, row: adw::ActionRow) {
+        self.settings.borrow_mut().theme_path = None;
+        self.save_settings();
+        self.apply_theme();
+        row.set_subtitle("Using the system theme");
+    }
+
+    fn choose_theme_file(self: &Rc<Self>, parent: adw::PreferencesWindow, row: adw::ActionRow) {
+        let dialog = gtk::FileDialog::new();
+        dialog.set_title("Choose Theme CSS File");
+        dialog.set_modal(true);
+        let filter = gtk::FileFilter::new();
+        filter.set_name(Some("CSS theme files"));
+        filter.add_suffix("css");
+        let filters = gio::ListStore::new::<gtk::FileFilter>();
+        filters.append(&filter);
+        dialog.set_filters(Some(&filters));
+        let weak = Rc::downgrade(self);
+        glib::spawn_future_local(async move {
+            if let Ok(file) = dialog.open_future(Some(&parent)).await {
+                if let Some(path) = file.path() {
+                    let path_string = path.display().to_string();
+                    if let Some(state) = weak.upgrade() {
+                        state.settings.borrow_mut().theme_path = Some(path_string.clone());
+                        state.save_settings();
+                        state.apply_theme();
+                        row.set_subtitle(&path_string);
+                    }
+                }
+            }
+        });
+    }
+
     fn show_settings(self: &Rc<Self>) {
         let preferences = adw::PreferencesWindow::new();
         preferences.set_title(Some("Settings"));
@@ -1248,6 +1305,40 @@ impl AppState {
         view_group.add(&folders_row);
         view_group.add(&icons_row);
 
+        let appearance_group = adw::PreferencesGroup::new();
+        appearance_group.set_title("Appearance");
+        let theme_row = adw::ActionRow::new();
+        theme_row.set_title("Theme file");
+        let theme_subtitle = self
+            .settings
+            .borrow()
+            .theme_path
+            .clone()
+            .unwrap_or_else(|| "Using the system theme".to_string());
+        theme_row.set_subtitle(&theme_subtitle);
+        let choose_theme = gtk::Button::with_label("Choose…");
+        choose_theme.set_tooltip_text(Some("Choose a CSS theme file"));
+        let reset_theme = gtk::Button::with_label("Use Default");
+        reset_theme.set_tooltip_text(Some("Stop using the custom theme file"));
+        theme_row.add_suffix(&choose_theme);
+        theme_row.add_suffix(&reset_theme);
+        let weak = Rc::downgrade(self);
+        let parent = preferences.clone();
+        let row = theme_row.clone();
+        choose_theme.connect_clicked(move |_| {
+            if let Some(state) = weak.upgrade() {
+                state.choose_theme_file(parent.clone(), row.clone());
+            }
+        });
+        let weak = Rc::downgrade(self);
+        let row = theme_row.clone();
+        reset_theme.connect_clicked(move |_| {
+            if let Some(state) = weak.upgrade() {
+                state.reset_theme(row.clone());
+            }
+        });
+        appearance_group.add(&theme_row);
+
         let search_group = adw::PreferencesGroup::new();
         search_group.set_title("Search");
         let index_row = adw::SwitchRow::new();
@@ -1265,6 +1356,7 @@ impl AppState {
         search_group.add(&index_row);
 
         page.add(&view_group);
+        page.add(&appearance_group);
         page.add(&search_group);
         preferences.add(&page);
         preferences.present();

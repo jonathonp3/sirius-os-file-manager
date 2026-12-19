@@ -9,6 +9,7 @@ pub struct Settings {
     pub folders_first: bool,
     pub icon_view: bool,
     pub use_search_index: bool,
+    pub theme_path: Option<String>,
 }
 
 impl Default for Settings {
@@ -18,6 +19,7 @@ impl Default for Settings {
             folders_first: true,
             icon_view: false,
             use_search_index: false,
+            theme_path: None,
         }
     }
 }
@@ -50,6 +52,7 @@ mod tests {
         assert!(!settings.show_hidden);
         assert!(settings.folders_first);
         assert!(!settings.icon_view);
+        assert!(settings.theme_path.is_none());
         let parsed: Settings = serde_json::from_str("{}").unwrap();
         assert!(parsed.folders_first);
     }
