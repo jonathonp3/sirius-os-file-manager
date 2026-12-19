@@ -21,6 +21,9 @@
   </categories>
   <url type="homepage">https://github.com/jonathonp3/sirius-os-file-manager</url>
   <releases>
+    <release version="0.1.34" date="2026-12-20">
+      <description><p>Add a Nextcloud connection help section to Settings covering remote paths, saved servers, CA certificate imports, and credential behavior.</p></description>
+    </release>
     <release version="0.1.33" date="2026-12-20">
       <description><p>Persist saved server connections immediately, even if the mount fails, and add Open and Remove Server to saved-connection sidebar context menus.</p></description>
     </release>

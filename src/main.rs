@@ -1762,6 +1762,18 @@ impl AppState {
             }
         });
         help_group.add(&shortcuts_row);
+        let nextcloud_help_row = adw::ActionRow::new();
+        nextcloud_help_row.set_title("Nextcloud connection");
+        nextcloud_help_row.set_subtitle("Remote path, certificate, and credential help");
+        let show_nextcloud_help_button = gtk::Button::with_label("Show");
+        nextcloud_help_row.add_suffix(&show_nextcloud_help_button);
+        let weak = Rc::downgrade(self);
+        show_nextcloud_help_button.connect_clicked(move |_| {
+            if let Some(state) = weak.upgrade() {
+                state.show_nextcloud_help();
+            }
+        });
+        help_group.add(&nextcloud_help_row);
 
         page.add(&view_group);
         page.add(&appearance_group);
@@ -1769,6 +1781,30 @@ impl AppState {
         page.add(&help_group);
         preferences.add(&page);
         preferences.present();
+    }
+
+    fn show_nextcloud_help(self: &Rc<Self>) {
+        let dialog = adw::MessageDialog::new(
+            Some(&self.window),
+            Some("Nextcloud Connection Help"),
+            Some(
+                "Open Connect to Server… and choose Nextcloud.\n\n\
+                 Server: hostname or URL, for example nextcloud.local\n\
+                 Port: for example 8090\n\
+                 Username: your Nextcloud username or email\n\
+                 Path: optional folder inside your Nextcloud account\n\n\
+                 Leave Path blank to mount the whole Nextcloud root. Enter Documents to mount only that remote folder. The folder must already exist on Nextcloud; a same-named local folder is not enough.\n\n\
+                 Tick Save connection to sidebar to keep the server. The entry is saved before the mount attempt, even if the connection fails. Right-click a saved server and choose Remove Server to delete it.\n\n\
+                 Private CA certificate: if the server uses a private CA, choose Certificate / CA file. A .p12 or .pfx bundle needs its bundle password; a plain .crt, .cer, or .pem CA file does not. Vela adds the CA to the system trust store through PolicyKit, so administrator authentication is required once.\n\n\
+                 GVfs does not use the client certificate from a .p12 bundle; for servers that do not require client certificates, trusting the bundle's CA is enough.\n\n\
+                 Credentials are requested by GVfs when the connection is opened. Saved connections store the label and URI only, not passwords.\n\n\
+                 Nextcloud Desktop sync folders appear in the sidebar automatically. A direct Nextcloud WebDAV connection is separate from those local sync folders.",
+            ),
+        );
+        dialog.add_response("close", "Close");
+        dialog.set_default_response(Some("close"));
+        dialog.set_close_response("close");
+        dialog.present();
     }
 
     fn show_shortcuts(self: &Rc<Self>) {
