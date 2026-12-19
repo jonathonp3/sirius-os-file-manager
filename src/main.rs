@@ -2,7 +2,7 @@ use std::cell::{Cell, RefCell};
 use std::collections::VecDeque;
 use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
-use std::rc::Rc;
+use std::rc::{Rc, Weak};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
@@ -2058,9 +2058,91 @@ impl AppState {
     }
 
     fn show_file_context_menu(self: &Rc<Self>, parent: &gtk::Widget, x: f64, y: f64) {
-        let menu = file_context_menu();
-        let popover = gtk::PopoverMenu::from_model(Some(&menu));
+        let popover = gtk::Popover::new();
         popover.set_has_arrow(false);
+        let menu = gtk::Box::new(gtk::Orientation::Vertical, 0);
+        menu.set_margin_top(6);
+        menu.set_margin_bottom(6);
+        menu.set_margin_start(6);
+        menu.set_margin_end(6);
+        menu.set_size_request(230, -1);
+        let weak = Rc::downgrade(self);
+        menu.append(&context_menu_button(
+            "Open",
+            weak.clone(),
+            &popover,
+            |state| state.open_selected(),
+        ));
+        menu.append(&context_menu_button(
+            "Cut",
+            weak.clone(),
+            &popover,
+            |state| state.cut_selected_to_clipboard(),
+        ));
+        menu.append(&context_menu_button(
+            "Copy",
+            weak.clone(),
+            &popover,
+            |state| state.copy_selected_to_clipboard(),
+        ));
+        menu.append(&context_menu_button(
+            "Move to…",
+            weak.clone(),
+            &popover,
+            |state| state.choose_transfer_destination(true),
+        ));
+        menu.append(&context_menu_button(
+            "Copy to…",
+            weak.clone(),
+            &popover,
+            |state| state.choose_transfer_destination(false),
+        ));
+        menu.append(&context_menu_button(
+            "Rename…",
+            weak.clone(),
+            &popover,
+            |state| state.rename_selected(),
+        ));
+        menu.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
+        menu.append(&context_menu_button(
+            "Compress to ZIP",
+            weak.clone(),
+            &popover,
+            |state| state.compress_selected(ArchiveKind::Zip),
+        ));
+        menu.append(&context_menu_button(
+            "Compress to XZ",
+            weak.clone(),
+            &popover,
+            |state| state.compress_selected(ArchiveKind::TarXz),
+        ));
+        menu.append(&context_menu_button(
+            "Email",
+            weak.clone(),
+            &popover,
+            |state| state.email_selected(),
+        ));
+        menu.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
+        menu.append(&context_menu_button(
+            "Move to Trash",
+            weak.clone(),
+            &popover,
+            |state| state.trash_selected(),
+        ));
+        menu.append(&context_menu_button(
+            "Delete Permanently",
+            weak.clone(),
+            &popover,
+            |state| state.delete_selected_permanently(),
+        ));
+        menu.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
+        menu.append(&context_menu_button(
+            "Properties",
+            weak,
+            &popover,
+            |state| state.show_selected_properties(),
+        ));
+        popover.set_child(Some(&menu));
         popover.set_parent(parent);
         popover.set_pointing_to(Some(&gtk::gdk::Rectangle::new(x as i32, y as i32, 1, 1)));
         popover.connect_closed(|popover| {
@@ -2732,25 +2814,30 @@ fn unique_archive_path(directory: &std::path::Path, base: &str, extension: &str)
     unreachable!()
 }
 
-fn file_context_menu() -> gio::Menu {
-    let menu = gio::Menu::new();
-    let section = gio::Menu::new();
-    section.append(Some("Open"), Some("win.open"));
-    section.append(Some("Cut"), Some("win.cut"));
-    section.append(Some("Copy"), Some("win.copy"));
-    section.append(Some("Move to…"), Some("win.move-to"));
-    section.append(Some("Copy to…"), Some("win.copy-to"));
-    section.append(Some("Rename…"), Some("win.rename"));
-    let compress = gio::Menu::new();
-    compress.append(Some("Compress to ZIP"), Some("win.compress-zip"));
-    compress.append(Some("Compress to XZ"), Some("win.compress-xz"));
-    section.append_submenu(Some("Compress"), &compress);
-    section.append(Some("Email"), Some("win.email"));
-    section.append(Some("Move to Trash"), Some("win.trash"));
-    section.append(Some("Delete Permanently"), Some("win.delete-permanently"));
-    section.append(Some("Properties"), Some("win.properties"));
-    menu.append_section(None, &section);
-    menu
+fn context_menu_button<F>(
+    label: &str,
+    weak: Weak<AppState>,
+    popover: &gtk::Popover,
+    action: F,
+) -> gtk::Button
+where
+    F: Fn(&Rc<AppState>) + 'static,
+{
+    let button = gtk::Button::new();
+    button.add_css_class("flat");
+    button.set_halign(gtk::Align::Fill);
+    let text = gtk::Label::new(Some(label));
+    text.set_xalign(0.0);
+    text.set_hexpand(true);
+    button.set_child(Some(&text));
+    let popover = popover.clone();
+    button.connect_clicked(move |_| {
+        if let Some(state) = weak.upgrade() {
+            action(&state);
+        }
+        popover.popdown();
+    });
+    button
 }
 
 fn attach_file_context_menu(row: &gtk::Box, list_item: &gtk::ListItem) {

@@ -21,6 +21,9 @@
   </categories>
   <url type="homepage">https://github.com/jonathonp3/sirius-os-file-manager</url>
   <releases>
+    <release version="0.1.7" date="2026-12-19">
+      <description><p>Fix right-click context-menu actions by invoking Open, Cut, Copy, Move to, Copy to, Rename, Compress, Email, Trash, Delete Permanently, and Properties directly instead of through popover action resolution.</p></description>
+    </release>
     <release version="0.1.6" date="2026-12-19">
       <description><p>Add a Nautilus-style right-click file context menu with Open, Cut, Copy, Move to, Copy to, Rename, Compress ZIP/XZ, Email, Move to Trash, Delete Permanently, and Properties.</p></description>
     </release>
