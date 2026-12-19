@@ -34,10 +34,12 @@ use search::{FileTypeFilter, SearchEvent, SearchHit, SearchOptions};
 
 mod labels;
 use labels::{Labels, parse_label_text};
+mod bookmarks;
 mod connections;
 mod index;
 mod nextcloud;
 mod settings;
+use bookmarks::BookmarkStore;
 use connections::ConnectionStore;
 use settings::Settings;
 
@@ -51,6 +53,7 @@ struct Place {
     icon: String,
     file: gio::File,
     mount: Option<gio::Mount>,
+    bookmark_uri: Option<String>,
 }
 
 #[derive(Clone)]
@@ -229,6 +232,7 @@ struct AppState {
     tab_bar: gtk::Box,
     sidebar: gtk::ListBox,
     volume_monitor: gio::VolumeMonitor,
+    bookmarks: RefCell<BookmarkStore>,
     connections: RefCell<ConnectionStore>,
     settings: RefCell<Settings>,
     icon_zoom: Cell<usize>,
@@ -391,7 +395,8 @@ fn build_ui(application: &adw::Application) {
     sidebar.add_css_class("navigation-sidebar");
     sidebar.set_selection_mode(gtk::SelectionMode::Single);
     let connections = ConnectionStore::load();
-    let mut places = build_places(settings.show_fstab_mounts);
+    let bookmarks = BookmarkStore::load();
+    let mut places = build_places(settings.show_fstab_mounts, &bookmarks);
     append_saved_places(&mut places, &connections);
     for place in &places {
         sidebar.append(&place_row(place));
@@ -680,6 +685,7 @@ fn build_ui(application: &adw::Application) {
         tab_bar: tab_bar.clone(),
         sidebar: sidebar.clone(),
         volume_monitor: gio::VolumeMonitor::get(),
+        bookmarks: RefCell::new(bookmarks),
         connections: RefCell::new(connections),
         settings: RefCell::new(settings),
         icon_zoom: Cell::new(initial_icon_zoom),
@@ -1112,6 +1118,12 @@ fn build_ui(application: &adw::Application) {
             return glib::Propagation::Proceed;
         }
         let handled = match key {
+            gtk::gdk::Key::d | gtk::gdk::Key::D => {
+                if let Some(state) = weak.upgrade() {
+                    state.bookmark_current();
+                }
+                true
+            }
             gtk::gdk::Key::i | gtk::gdk::Key::I => {
                 if let Some(state) = weak.upgrade() {
                     let active = !state.icons_toggle.is_active();
@@ -1909,7 +1921,10 @@ impl AppState {
     }
 
     fn refresh_sidebar(self: &Rc<Self>) {
-        let mut places = build_places(self.settings.borrow().show_fstab_mounts);
+        let mut places = {
+            let bookmarks = self.bookmarks.borrow();
+            build_places(self.settings.borrow().show_fstab_mounts, &bookmarks)
+        };
         {
             let connections = self.connections.borrow();
             append_saved_places(&mut places, &connections);
@@ -2564,6 +2579,86 @@ impl AppState {
             dialog.close();
         });
         dialog.present();
+    }
+
+    fn bookmark_current(self: &Rc<Self>) {
+        let Some(file) = self.current_file.borrow().clone() else {
+            self.status.set_text("No current location to bookmark");
+            return;
+        };
+        let uri = connections::sanitize_uri(&file.uri());
+        let label = self.header_title.text().to_string();
+        let result = self.bookmarks.borrow_mut().add(label, uri);
+        match result {
+            Ok(true) => {
+                self.refresh_sidebar();
+                self.status.set_text("Bookmark added");
+            }
+            Ok(false) => self.status.set_text("Already bookmarked"),
+            Err(error) => self
+                .status
+                .set_text(&format!("Could not save bookmark: {error}")),
+        }
+    }
+
+    fn remove_bookmark(self: &Rc<Self>, uri: &str) {
+        let result = self.bookmarks.borrow_mut().remove(uri);
+        match result {
+            Ok(true) => {
+                self.refresh_sidebar();
+                self.status.set_text("Bookmark removed");
+            }
+            Ok(false) => self.status.set_text("Bookmark not found"),
+            Err(error) => self
+                .status
+                .set_text(&format!("Could not remove bookmark: {error}")),
+        }
+    }
+
+    fn show_bookmark_context_menu(
+        self: &Rc<Self>,
+        uri: String,
+        parent: &gtk::Widget,
+        x: f64,
+        y: f64,
+    ) {
+        let popover = gtk::Popover::new();
+        popover.set_has_arrow(false);
+        let menu = gtk::Box::new(gtk::Orientation::Vertical, 0);
+        menu.set_margin_top(6);
+        menu.set_margin_bottom(6);
+        menu.set_margin_start(6);
+        menu.set_margin_end(6);
+        menu.set_size_request(190, -1);
+        let weak = Rc::downgrade(self);
+        let open_uri = uri.clone();
+        menu.append(&context_menu_button(
+            "Open",
+            weak.clone(),
+            &popover,
+            move |state| {
+                let file = gio::File::for_uri(&open_uri);
+                if needs_network_mount(&file.uri()) {
+                    state.connect_to_location(&file.uri(), None);
+                } else {
+                    state.navigate_to(file, true);
+                }
+            },
+        ));
+        let remove_uri = uri;
+        menu.append(&context_menu_button(
+            "Remove Bookmark",
+            weak,
+            &popover,
+            move |state| state.remove_bookmark(&remove_uri),
+        ));
+        popover.set_child(Some(&menu));
+        popover.set_parent(parent);
+        popover.set_pointing_to(Some(&gtk::gdk::Rectangle::new(x as i32, y as i32, 1, 1)));
+        popover.connect_closed(|popover| {
+            popover.unparent();
+        });
+        popover.popup();
     }
 
     fn show_mount_context_menu(
@@ -4719,6 +4814,7 @@ fn place(label: &str, icon: &str, file: gio::File) -> Place {
         icon: icon.to_string(),
         file,
         mount: None,
+        bookmark_uri: None,
     }
 }
 
@@ -4750,13 +4846,22 @@ fn place_row(place: &Place) -> gtk::ListBoxRow {
         if index < 0 {
             return;
         }
-        let mount = state
-            .places
-            .borrow()
-            .get(index as usize)
-            .and_then(|place| place.mount.clone());
+        let (mount, bookmark_uri) = {
+            let places = state.places.borrow();
+            let Some(place) = places.get(index as usize) else {
+                return;
+            };
+            (place.mount.clone(), place.bookmark_uri.clone())
+        };
         if let Some(mount) = mount {
             state.show_mount_context_menu(mount, row_for_gesture.upcast_ref::<gtk::Widget>(), x, y);
+        } else if let Some(uri) = bookmark_uri {
+            state.show_bookmark_context_menu(
+                uri,
+                row_for_gesture.upcast_ref::<gtk::Widget>(),
+                x,
+                y,
+            );
         }
     });
     row.add_controller(gesture);
@@ -4773,7 +4878,7 @@ fn append_saved_places(places: &mut Vec<Place>, connections: &ConnectionStore) {
     }
 }
 
-fn build_places(show_fstab_mounts: bool) -> Vec<Place> {
+fn build_places(show_fstab_mounts: bool, bookmarks: &BookmarkStore) -> Vec<Place> {
     let mut places = vec![place(
         "Home",
         "user-home-symbolic",
@@ -4812,6 +4917,15 @@ fn build_places(show_fstab_mounts: bool) -> Vec<Place> {
                 places.push(place(label, icon, gio::File::for_path(path)));
             }
         }
+    }
+    for bookmark in bookmarks.bookmarks() {
+        places.push(Place {
+            label: bookmark.label.clone(),
+            icon: "user-bookmarks-symbolic".to_string(),
+            file: gio::File::for_uri(&bookmark.uri),
+            mount: None,
+            bookmark_uri: Some(bookmark.uri.clone()),
+        });
     }
     places.push(place(
         "Other Locations",
@@ -4890,6 +5004,7 @@ fn append_mount_places(places: &mut Vec<Place>, show_fstab_mounts: bool) {
             icon: icon.to_string(),
             file: root,
             mount: Some(mount),
+            bookmark_uri: None,
         });
     }
 }
