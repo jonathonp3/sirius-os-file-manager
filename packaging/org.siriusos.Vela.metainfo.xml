@@ -21,6 +21,9 @@
   </categories>
   <url type="homepage">https://github.com/jonathonp3/sirius-os-file-manager</url>
   <releases>
+    <release version="0.1.15" date="2026-12-19">
+      <description><p>Make the 64px icon zoom level the default, giving roughly 19 folders across on a full-size screen while preserving Ctrl+-/Ctrl+= zoom controls.</p></description>
+    </release>
     <release version="0.1.14" date="2026-12-19">
       <description><p>Add Nautilus-like icon zoom with Ctrl+- and Ctrl+=/Ctrl+plus, Ctrl+0 reset, five persisted icon-size levels, and zoom buttons in the view options.</p></description>
     </release>

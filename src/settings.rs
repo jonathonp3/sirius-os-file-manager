@@ -21,7 +21,7 @@ impl Default for Settings {
             icon_view: false,
             use_search_index: false,
             theme_path: None,
-            icon_zoom: 2,
+            icon_zoom: 3,
         }
     }
 }
@@ -55,7 +55,7 @@ mod tests {
         assert!(settings.folders_first);
         assert!(!settings.icon_view);
         assert!(settings.theme_path.is_none());
-        assert_eq!(settings.icon_zoom, 2);
+        assert_eq!(settings.icon_zoom, 3);
         let parsed: Settings = serde_json::from_str("{}").unwrap();
         assert!(parsed.folders_first);
     }

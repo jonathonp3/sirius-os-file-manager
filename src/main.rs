@@ -25,7 +25,7 @@ const ICON_ZOOM_LEVELS: &[(i32, u32, i32)] = &[
     (64, 100, 12),
     (96, 132, 16),
 ];
-const DEFAULT_ICON_ZOOM: usize = 2;
+const DEFAULT_ICON_ZOOM: usize = 3;
 
 mod search;
 use search::{FileTypeFilter, SearchEvent, SearchHit, SearchOptions};

@@ -1,6 +1,6 @@
 [package]
 name = "vela"
-version = "0.1.14"
+version = "0.1.15"
 edition = "2024"
 rust-version = "1.92"
 authors = ["Sirius OS contributors"]
