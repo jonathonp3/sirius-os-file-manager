@@ -7,6 +7,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::Sender;
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use gtk4::gio;
+use gtk4::gio::prelude::*;
 use regex::{Regex, RegexBuilder};
 
 use crate::index::SearchIndex;
@@ -73,6 +75,7 @@ pub struct SearchHit {
     pub line: Option<usize>,
     pub page: Option<usize>,
     pub labels: Vec<String>,
+    pub uri: Option<String>,
 }
 
 #[derive(Debug)]
@@ -228,6 +231,7 @@ fn run_search(
                     line: None,
                     page: None,
                     labels: labels.clone(),
+                    uri: None,
                 }));
             }
             continue;
@@ -249,6 +253,7 @@ fn run_search(
                         line: Some(line),
                         page: Some(page),
                         labels: labels.clone(),
+                        uri: None,
                     }));
                 }
             }
@@ -351,6 +356,7 @@ fn run_indexed_search(
                 line: Some(line),
                 page: Some(page),
                 labels,
+                uri: None,
             }));
         }
     }
@@ -361,6 +367,241 @@ fn run_indexed_search(
         warnings: Vec::new(),
     });
     Ok(())
+}
+
+pub(crate) fn find_page_in_pdf(
+    path: &Path,
+    query: &str,
+    options: &SearchOptions,
+) -> Result<usize, String> {
+    let pattern = build_pattern(query, options);
+    let regex = RegexBuilder::new(&pattern)
+        .case_insensitive(!options.case_sensitive)
+        .build()
+        .map_err(|error| format!("Invalid search expression: {error}"))?;
+    let text = extract_text(path)?
+        .ok_or_else(|| "Could not extract text from the converted PDF".to_string())?;
+    Ok(find_match(&text, &regex)
+        .map(|(_, _, _, page)| page)
+        .unwrap_or(1))
+}
+
+pub fn spawn_remote_search(
+    root_uri: String,
+    query: String,
+    options: SearchOptions,
+    cancel: Arc<AtomicBool>,
+    sender: Sender<SearchEvent>,
+) -> Result<(), String> {
+    let pattern = build_pattern(&query, &options);
+    let regex = RegexBuilder::new(&pattern)
+        .case_insensitive(!options.case_sensitive)
+        .build()
+        .map_err(|error| format!("Invalid search expression: {error}"))?;
+    std::thread::spawn(move || run_remote_search(&root_uri, &regex, &options, cancel, sender));
+    Ok(())
+}
+
+fn run_remote_search(
+    root_uri: &str,
+    regex: &Regex,
+    options: &SearchOptions,
+    cancel: Arc<AtomicBool>,
+    sender: Sender<SearchEvent>,
+) {
+    let root = gio::File::for_uri(root_uri);
+    let mut directories = vec![root];
+    let mut scanned = 0usize;
+    let mut hits = 0usize;
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|duration| duration.as_secs() as i64)
+        .unwrap_or(0);
+    let attributes = "standard::name,standard::display-name,standard::type,standard::is-hidden,standard::size,time::modified";
+
+    while let Some(directory) = directories.pop() {
+        if cancel.load(Ordering::Relaxed) {
+            let _ = sender.send(SearchEvent::Finished {
+                scanned,
+                hits,
+                cancelled: true,
+                warnings: Vec::new(),
+            });
+            return;
+        }
+        let Ok(enumerator) = directory.enumerate_children(
+            attributes,
+            gio::FileQueryInfoFlags::NONE,
+            gio::Cancellable::NONE,
+        ) else {
+            continue;
+        };
+        for info in enumerator {
+            if cancel.load(Ordering::Relaxed) {
+                let _ = sender.send(SearchEvent::Finished {
+                    scanned,
+                    hits,
+                    cancelled: true,
+                    warnings: Vec::new(),
+                });
+                return;
+            }
+            let Ok(info) = info else {
+                continue;
+            };
+            if !options.include_hidden && info.is_hidden() {
+                continue;
+            }
+            let child = directory.resolve_relative_path(info.name());
+            if info.file_type() == gio::FileType::Directory {
+                directories.push(child);
+                continue;
+            }
+            scanned += 1;
+            if scanned % 100 == 0 {
+                let _ = sender.send(SearchEvent::Progress { scanned, hits });
+            }
+            let name = info.display_name().to_string();
+            if let Some(required) = options.required_label.as_deref() {
+                if !required.is_empty() {
+                    continue;
+                }
+            }
+            if !matches_type_filter(Path::new(&name), options.file_type) {
+                continue;
+            }
+            if let Some(limit) = options.modified_within_secs {
+                let Some(modified) = info
+                    .modification_date_time()
+                    .map(|date_time| date_time.to_unix())
+                else {
+                    continue;
+                };
+                if now.saturating_sub(modified) > limit as i64 {
+                    continue;
+                }
+            }
+            let kind = kind_for_path(Path::new(&name));
+            let parent = directory.uri().to_string();
+            let uri = child.uri().to_string();
+            let labels = Vec::new();
+            if options.filenames_only {
+                if regex.is_match(&name) {
+                    hits += 1;
+                    let _ = sender.send(SearchEvent::Hit(SearchHit {
+                        path: PathBuf::from(&uri),
+                        name: name.clone(),
+                        parent,
+                        kind,
+                        excerpt: name.clone(),
+                        excerpt_markup: markup_for_matches(&name, regex),
+                        line: None,
+                        page: None,
+                        labels,
+                        uri: Some(uri),
+                    }));
+                }
+                continue;
+            }
+            if info.size() < 0 || info.size() as u64 > options.max_file_size {
+                continue;
+            }
+            let Some(text) = read_remote_text(&child, &name) else {
+                continue;
+            };
+            if let Some((excerpt, excerpt_markup, line, page)) = find_match(&text, regex) {
+                hits += 1;
+                let _ = sender.send(SearchEvent::Hit(SearchHit {
+                    path: PathBuf::from(&uri),
+                    name,
+                    parent,
+                    kind,
+                    excerpt,
+                    excerpt_markup,
+                    line: Some(line),
+                    page: Some(page),
+                    labels,
+                    uri: Some(uri),
+                }));
+            }
+        }
+    }
+
+    let _ = sender.send(SearchEvent::Finished {
+        scanned,
+        hits,
+        cancelled: false,
+        warnings: Vec::new(),
+    });
+}
+
+fn read_remote_text(file: &gio::File, name: &str) -> Option<String> {
+    let extension = Path::new(name)
+        .extension()
+        .and_then(|extension| extension.to_str())
+        .map(|extension| extension.to_ascii_lowercase())
+        .unwrap_or_default();
+    let is_html = matches!(extension.as_str(), "html" | "htm");
+    let is_text = matches!(
+        extension.as_str(),
+        "txt"
+            | "md"
+            | "markdown"
+            | "html"
+            | "htm"
+            | "json"
+            | "yaml"
+            | "yml"
+            | "toml"
+            | "ini"
+            | "conf"
+            | "cfg"
+            | "log"
+            | "sh"
+            | "bash"
+            | "zsh"
+            | "py"
+            | "rs"
+            | "js"
+            | "ts"
+            | "tsx"
+            | "jsx"
+            | "css"
+            | "xml"
+            | ""
+    );
+    let is_document = matches!(extension.as_str(), "pdf" | "odt" | "docx" | "xlsx" | "doc");
+    if !is_text && !is_document {
+        return None;
+    }
+    let (contents, _) = file.load_contents(gio::Cancellable::NONE).ok()?;
+    if is_document {
+        let timestamp = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|duration| duration.as_nanos())
+            .unwrap_or(0);
+        let directory =
+            std::env::temp_dir().join(format!("vela-remote-{}-{timestamp}", std::process::id()));
+        fs::create_dir_all(&directory).ok()?;
+        let path = directory.join(format!("remote.{extension}"));
+        if fs::write(&path, contents.as_ref()).is_err() {
+            let _ = fs::remove_dir_all(&directory);
+            return None;
+        }
+        let text = extract_text(&path).ok().flatten();
+        let _ = fs::remove_dir_all(&directory);
+        return text;
+    }
+    let bytes = contents.to_vec();
+    if bytes.iter().take(8192).any(|byte| *byte == 0) {
+        return None;
+    }
+    let text = String::from_utf8_lossy(&bytes).into_owned();
+    Some(if is_html {
+        strip_markup_text(&text)
+    } else {
+        text
+    })
 }
 
 fn is_hidden(path: &Path) -> bool {
@@ -850,6 +1091,36 @@ mod tests {
             .collect();
         assert_eq!(hits.len(), 1);
         assert_eq!(hits[0].path, labelled);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn remote_search_finds_text_in_file_uri() {
+        let root = temp_fixture();
+        fs::write(root.join("remote.txt"), "remote needle content\n").unwrap();
+        let uri = gio::File::for_path(&root).uri().to_string();
+        let options = SearchOptions {
+            whole_word: false,
+            ..SearchOptions::default()
+        };
+        let (sender, receiver) = std::sync::mpsc::channel();
+        spawn_remote_search(
+            uri,
+            "needle".to_string(),
+            options,
+            Arc::new(AtomicBool::new(false)),
+            sender,
+        )
+        .unwrap();
+        let hits: Vec<SearchHit> = receiver
+            .into_iter()
+            .filter_map(|event| match event {
+                SearchEvent::Hit(hit) => Some(hit),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(hits.len(), 1);
+        assert!(hits[0].uri.is_some());
         fs::remove_dir_all(root).unwrap();
     }
 

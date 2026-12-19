@@ -20,6 +20,8 @@ The search implementation currently provides:
 - Optional Vela-managed SQLite FTS5 index for whole-word, case-insensitive
   content searches; it updates changed files and falls back for unsupported
   modes
+- Explicit opt-in remote content search for the current remote location; it
+  supports text, PDF, and office files through GIO downloads and extraction
 - Text, Markdown, HTML, PDF, ODT, DOCX, XLSX, and legacy DOC extraction
 - Streamed result rows with file name, folder path, file type, and highlighted
   match excerpt
@@ -28,13 +30,17 @@ The search implementation currently provides:
 - Open in Sagitta for text-compatible results, passing file, line, query, and
   case/regex options to Sagitta 0.1.7+
 - Open PDF results in GNOME Papers at the matching page
+- Open office results at the matching page via LibreOffice-to-PDF conversion
+- Multi-file label editing, with labels mirrored to LocalSearch desktop tags
+  when available
 - Labels shown in file rows and search results
 - Background worker with progress, cancellation, size limits, binary skipping,
   hidden-file handling, and byte-safe highlighting
 - Search helper failures are reported as status warnings
 
-Not yet implemented: tag management beyond the basic local labels and
-jump-to-match in office viewers and other non-Sagitta formats.
+Not yet implemented: importing existing LocalSearch tags into Vela's label
+store and viewer-specific match navigation outside PDF and office conversion
+paths.
 
 ## DocSearchPro as a reference
 

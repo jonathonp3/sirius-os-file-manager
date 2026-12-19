@@ -53,7 +53,7 @@ struct AppState {
     up_button: gtk::Button,
     places: RefCell<Vec<Place>>,
     store: gio::ListStore,
-    file_selection: gtk::SingleSelection,
+    file_selection: gtk::MultiSelection,
     file_list_view: gtk::ListView,
     current_file: RefCell<Option<gio::File>>,
     pending_selection: RefCell<Option<PathBuf>>,
@@ -70,6 +70,7 @@ struct AppState {
     search_open_folder_button: gtk::Button,
     search_open_sagitta_button: gtk::Button,
     search_open_pdf_button: gtk::Button,
+    search_open_office_button: gtk::Button,
     search_cancel_button: gtk::Button,
     search_mode: gtk::DropDown,
     search_type: gtk::DropDown,
@@ -79,6 +80,7 @@ struct AppState {
     search_custom_root: RefCell<Option<PathBuf>>,
     search_label: gtk::Entry,
     search_use_index: gtk::CheckButton,
+    search_remote: gtk::CheckButton,
     search_query: RefCell<Option<String>>,
     search_options: RefCell<Option<SearchOptions>>,
     labels: RefCell<Labels>,
@@ -196,9 +198,7 @@ fn build_ui(application: &adw::Application) {
     sidebar_scroll.set_size_request(205, -1);
 
     let store = gio::ListStore::new::<BoxedAnyObject>();
-    let selection = gtk::SingleSelection::new(Some(store.clone()));
-    selection.set_autoselect(false);
-    selection.set_can_unselect(true);
+    let selection = gtk::MultiSelection::new(Some(store.clone()));
     let list_view = gtk::ListView::new(Some(selection.clone()), Some(file_list_factory()));
     list_view.set_single_click_activate(false);
     list_view.set_show_separators(true);
@@ -238,6 +238,11 @@ fn build_ui(application: &adw::Application) {
     search_open_pdf_button
         .set_tooltip_text(Some("Open the selected PDF result at the matching page"));
     search_open_pdf_button.set_sensitive(false);
+    let search_open_office_button = gtk::Button::with_label("Open Office at Match");
+    search_open_office_button.set_tooltip_text(Some(
+        "Convert the selected office result to PDF and open the matching page",
+    ));
+    search_open_office_button.set_sensitive(false);
     let search_cancel_button = gtk::Button::with_label("Cancel");
     search_cancel_button.set_sensitive(false);
     let search_scope = gtk::DropDown::from_strings(&[
@@ -281,6 +286,10 @@ fn build_ui(application: &adw::Application) {
     search_use_index.set_tooltip_text(Some(
         "Use Vela's local index for whole-word, case-insensitive content searches",
     ));
+    let search_remote = gtk::CheckButton::with_label("Remote");
+    search_remote.set_tooltip_text(Some(
+        "Explicitly allow content search in a remote current location",
+    ));
     let search_filters = gtk::Box::new(gtk::Orientation::Horizontal, 6);
     search_filters.set_margin_top(6);
     search_filters.set_margin_start(8);
@@ -296,8 +305,10 @@ fn build_ui(application: &adw::Application) {
     search_actions.set_margin_start(8);
     search_actions.set_margin_end(8);
     search_actions.append(&search_use_index);
+    search_actions.append(&search_remote);
     search_actions.append(&search_open_sagitta_button);
     search_actions.append(&search_open_pdf_button);
+    search_actions.append(&search_open_office_button);
     search_actions.append(&search_open_folder_button);
     search_actions.append(&search_cancel_button);
     let search_page = gtk::Box::new(gtk::Orientation::Vertical, 0);
@@ -364,6 +375,7 @@ fn build_ui(application: &adw::Application) {
         search_open_folder_button,
         search_open_sagitta_button,
         search_open_pdf_button,
+        search_open_office_button,
         search_cancel_button,
         search_mode,
         search_type,
@@ -373,6 +385,7 @@ fn build_ui(application: &adw::Application) {
         search_custom_root: RefCell::new(None),
         search_label: search_label.clone(),
         search_use_index,
+        search_remote,
         search_query: RefCell::new(None),
         search_options: RefCell::new(None),
         labels: RefCell::new(Labels::load()),
@@ -492,11 +505,8 @@ fn build_ui(application: &adw::Application) {
         if let Some(state) = weak.upgrade() {
             if let Some(object) = state.search_store.item(position) {
                 if let Some(hit) = object.downcast::<BoxedAnyObject>().ok() {
-                    let (path, name) = {
-                        let hit = hit.borrow::<SearchHit>();
-                        (hit.path.clone(), hit.name.clone())
-                    };
-                    state.open_file(gio::File::for_path(path), &name);
+                    let hit = hit.borrow::<SearchHit>().clone();
+                    state.open_file(file_for_hit(&hit), &hit.name);
                 }
             }
         }
@@ -504,23 +514,27 @@ fn build_ui(application: &adw::Application) {
     let open_button = state.search_open_folder_button.clone();
     let open_sagitta_button = state.search_open_sagitta_button.clone();
     let open_pdf_button = state.search_open_pdf_button.clone();
+    let open_office_button = state.search_open_office_button.clone();
     state
         .search_selection
         .connect_selected_item_notify(move |selection| {
             let selected = selection.selected_item();
             open_button.set_sensitive(selected.is_some());
-            let (can_jump, is_pdf) = selected
+            let (can_jump, is_pdf, is_office) = selected
                 .and_then(|item| item.downcast::<BoxedAnyObject>().ok())
                 .map(|hit| {
                     let hit = hit.borrow::<SearchHit>();
+                    let local = hit.uri.is_none();
                     (
-                        hit.line.is_some() && is_sagitta_kind(&hit.kind),
-                        hit.kind == "PDF document" && hit.page.is_some(),
+                        local && hit.line.is_some() && is_sagitta_kind(&hit.kind),
+                        local && hit.kind == "PDF document" && hit.page.is_some(),
+                        local && hit.line.is_some() && is_office_kind(&hit.kind),
                     )
                 })
-                .unwrap_or((false, false));
+                .unwrap_or((false, false, false));
             open_sagitta_button.set_sensitive(can_jump);
             open_pdf_button.set_sensitive(is_pdf);
+            open_office_button.set_sensitive(is_office);
         });
     let weak = Rc::downgrade(&state);
     let selection_for_open = state.search_selection.clone();
@@ -531,16 +545,13 @@ fn build_ui(application: &adw::Application) {
             if let Some(state) = weak.upgrade() {
                 if let Some(item) = selection_for_open.selected_item() {
                     if let Some(hit) = item.downcast::<BoxedAnyObject>().ok() {
-                        let (parent, path) = {
-                            let hit = hit.borrow::<SearchHit>();
-                            (
-                                hit.path.parent().map(|path| path.to_path_buf()),
-                                hit.path.clone(),
-                            )
-                        };
-                        if let Some(parent) = parent {
-                            state.navigate_to(gio::File::for_path(parent), true);
-                            state.pending_selection.replace(Some(path));
+                        let hit = hit.borrow::<SearchHit>().clone();
+                        let file = file_for_hit(&hit);
+                        if let Some(parent) = file.parent() {
+                            state.navigate_to(parent, true);
+                            if hit.uri.is_none() {
+                                state.pending_selection.replace(Some(hit.path));
+                            }
                         }
                     }
                 }
@@ -572,6 +583,21 @@ fn build_ui(application: &adw::Application) {
                     if let Some(hit) = item.downcast::<BoxedAnyObject>().ok() {
                         let hit = hit.borrow::<SearchHit>().clone();
                         state.open_pdf_at_match(&hit);
+                    }
+                }
+            }
+        });
+    let weak = Rc::downgrade(&state);
+    let selection_for_office = state.search_selection.clone();
+    state
+        .search_open_office_button
+        .clone()
+        .connect_clicked(move |_| {
+            if let Some(state) = weak.upgrade() {
+                if let Some(item) = selection_for_office.selected_item() {
+                    if let Some(hit) = item.downcast::<BoxedAnyObject>().ok() {
+                        let hit = hit.borrow::<SearchHit>().clone();
+                        state.open_office_at_match(&hit);
                     }
                 }
             }
@@ -846,7 +872,7 @@ impl AppState {
                             if object.borrow::<FileEntry>().file.path().as_deref()
                                 == Some(path.as_path())
                             {
-                                state.file_selection.set_selected(index);
+                                state.file_selection.select_item(index, true);
                                 state.file_list_view.scroll_to(
                                     index,
                                     gtk::ListScrollFlags::FOCUS | gtk::ListScrollFlags::SELECT,
@@ -873,10 +899,30 @@ impl AppState {
             self.show_file_view();
             return;
         }
-        let Some(root) = self.search_root() else {
+        let current_file = self.current_file.borrow().clone();
+        let current_remote = self.search_scope.selected() == 0
+            && current_file
+                .as_ref()
+                .is_some_and(|file| file.path().is_none());
+        if current_remote && !self.search_remote.is_active() {
             self.status
-                .set_text("The selected search location is not available");
+                .set_text("Remote content search is opt-in; enable Remote to search this location");
             return;
+        }
+        let remote_uri = if current_remote {
+            current_file.as_ref().map(|file| file.uri().to_string())
+        } else {
+            None
+        };
+        let root = if remote_uri.is_some() {
+            None
+        } else {
+            let Some(root) = self.search_root() else {
+                self.status
+                    .set_text("The selected search location is not available");
+                return;
+            };
+            Some(root)
         };
         self.cancel_search();
         *self.search_query.borrow_mut() = Some(query.to_string());
@@ -891,8 +937,17 @@ impl AppState {
         self.search_open_folder_button.set_sensitive(false);
         self.search_open_sagitta_button.set_sensitive(false);
         self.search_open_pdf_button.set_sensitive(false);
+        self.search_open_office_button.set_sensitive(false);
         self.status.set_text("Searching…");
-        if let Err(error) = search::spawn_search(root, query.to_string(), options, cancel, sender) {
+        let result = if let Some(uri) = remote_uri {
+            search::spawn_remote_search(uri, query.to_string(), options, cancel, sender)
+        } else {
+            let Some(root) = root else {
+                return;
+            };
+            search::spawn_search(root, query.to_string(), options, cancel, sender)
+        };
+        if let Err(error) = result {
             self.search_rx.borrow_mut().take();
             self.search_cancel.borrow_mut().take();
             self.stack.set_visible_child_name("files");
@@ -922,6 +977,7 @@ impl AppState {
         self.search_open_folder_button.set_sensitive(false);
         self.search_open_sagitta_button.set_sensitive(false);
         self.search_open_pdf_button.set_sensitive(false);
+        self.search_open_office_button.set_sensitive(false);
         self.status
             .set_text(&format!("{} items", self.store.n_items()));
     }
@@ -958,29 +1014,60 @@ impl AppState {
         }
     }
 
-    fn selected_file_entry(&self) -> Option<FileEntry> {
-        let item = self.file_selection.selected_item()?;
-        let object = item.downcast::<BoxedAnyObject>().ok()?;
-        let entry = object.borrow::<FileEntry>().clone();
-        Some(entry)
+    fn selected_file_entries(&self) -> Vec<FileEntry> {
+        let mut entries = Vec::new();
+        for index in 0..self.store.n_items() {
+            if !self.file_selection.is_selected(index) {
+                continue;
+            }
+            let Some(item) = self.store.item(index) else {
+                continue;
+            };
+            let Some(object) = item.downcast::<BoxedAnyObject>().ok() else {
+                continue;
+            };
+            entries.push(object.borrow::<FileEntry>().clone());
+        }
+        entries
     }
 
     fn edit_labels_for_selection(self: &Rc<Self>) {
-        let Some(selected) = self.selected_file_entry() else {
-            self.status.set_text("Select a file to edit its labels");
+        let selected = self.selected_file_entries();
+        if selected.is_empty() {
+            self.status
+                .set_text("Select one or more files to edit their labels");
             return;
-        };
-        let Some(path) = selected.file.path() else {
+        }
+        let paths: Vec<PathBuf> = selected
+            .iter()
+            .filter_map(|entry| entry.file.path())
+            .collect();
+        if paths.is_empty() {
             self.status
                 .set_text("Labels are available for local files only");
             return;
+        }
+        let labels = self.labels.borrow();
+        let current = if paths.len() == 1 {
+            labels.labels_for(&paths[0])
+        } else {
+            let first = labels.labels_for(&paths[0]);
+            if paths.iter().all(|path| labels.labels_for(path) == first) {
+                first
+            } else {
+                Vec::new()
+            }
         };
-        let current = self.labels.borrow().labels_for(&path);
-        let dialog = adw::MessageDialog::new(
-            Some(&self.window),
-            Some("Labels"),
-            Some(&format!("Comma-separated labels for {}", selected.name)),
-        );
+        drop(labels);
+        let body = if selected.len() == 1 {
+            format!("Comma-separated labels for {}", selected[0].name)
+        } else {
+            format!(
+                "Comma-separated labels for {} selected items; saving replaces their labels",
+                selected.len()
+            )
+        };
+        let dialog = adw::MessageDialog::new(Some(&self.window), Some("Labels"), Some(&body));
         let label_entry = gtk::Entry::new();
         label_entry.set_placeholder_text(Some("work, urgent"));
         label_entry.set_text(&current.join(", "));
@@ -991,12 +1078,15 @@ impl AppState {
         dialog.set_default_response(Some("save"));
         dialog.set_close_response("cancel");
         let weak = Rc::downgrade(self);
-        let path_for_save = path.clone();
         dialog.connect_response(None, move |dialog: &adw::MessageDialog, response| {
             if response == "save" {
                 let labels = parse_label_text(&label_entry.text());
                 if let Some(state) = weak.upgrade() {
-                    match state.labels.borrow_mut().set_labels(&path_for_save, labels) {
+                    let updates: Vec<(PathBuf, Vec<String>)> = paths
+                        .iter()
+                        .map(|path| (path.clone(), labels.clone()))
+                        .collect();
+                    match state.labels.borrow_mut().set_labels_many(&updates) {
                         Ok(()) => state.status.set_text("Labels updated"),
                         Err(error) => state.status.set_text(&error),
                     }
@@ -1055,44 +1145,90 @@ impl AppState {
     }
 
     fn open_pdf_at_match(&self, hit: &SearchHit) {
-        let Some(page) = hit.page else {
+        if hit.page.is_none() {
             self.status.set_text("No page match for this PDF");
             return;
-        };
-        let page_label = page.to_string();
-        if let Some(papers) = find_in_path("papers") {
-            if std::process::Command::new(papers)
-                .arg("--page-label")
-                .arg(&page_label)
-                .arg(&hit.path)
-                .spawn()
-                .is_ok()
-            {
-                return;
-            }
         }
-        if let Some(flatpak) = find_in_path("flatpak") {
-            let installed = std::process::Command::new(&flatpak)
-                .args(["info", "org.gnome.Papers"])
-                .status()
-                .map(|status| status.success())
-                .unwrap_or(false);
-            if installed
-                && std::process::Command::new(&flatpak)
-                    .arg("run")
-                    .arg("org.gnome.Papers")
+        self.open_pdf_path(&hit.path, hit.page, &hit.name);
+    }
+
+    fn open_pdf_path(&self, path: &std::path::Path, page: Option<usize>, name: &str) {
+        if let Some(page) = page {
+            let page_label = page.to_string();
+            if let Some(papers) = find_in_path("papers") {
+                if std::process::Command::new(papers)
                     .arg("--page-label")
                     .arg(&page_label)
-                    .arg(&hit.path)
+                    .arg(path)
                     .spawn()
                     .is_ok()
-            {
-                return;
+                {
+                    return;
+                }
+            }
+            if let Some(flatpak) = find_in_path("flatpak") {
+                let installed = std::process::Command::new(&flatpak)
+                    .args(["info", "org.gnome.Papers"])
+                    .status()
+                    .map(|status| status.success())
+                    .unwrap_or(false);
+                if installed
+                    && std::process::Command::new(&flatpak)
+                        .arg("run")
+                        .arg("org.gnome.Papers")
+                        .arg("--page-label")
+                        .arg(&page_label)
+                        .arg(path)
+                        .spawn()
+                        .is_ok()
+                {
+                    return;
+                }
             }
         }
-        self.open_file(gio::File::for_path(&hit.path), &hit.name);
+        self.open_file(gio::File::for_path(path), name);
         self.status
             .set_text("Opened PDF; a page-targeting viewer was not available");
+    }
+
+    fn open_office_at_match(self: &Rc<Self>, hit: &SearchHit) {
+        let Some(query) = self.search_query.borrow().clone() else {
+            self.status
+                .set_text("No active search query for this match");
+            return;
+        };
+        let Some(options) = self.search_options.borrow().clone() else {
+            self.status
+                .set_text("No active search options for this match");
+            return;
+        };
+        let source_path = hit.path.clone();
+        self.status
+            .set_text("Converting office document for match navigation…");
+        std::thread::spawn(move || {
+            let result = convert_office_to_pdf(&source_path).and_then(|pdf| {
+                search::find_page_in_pdf(&pdf, &query, &options).map(|page| (pdf, page))
+            });
+            glib::MainContext::default().invoke(move || {
+                CURRENT_APP.with(|slot| {
+                    if let Some(state) = slot.borrow().clone() {
+                        state.finish_office_jump(result);
+                    }
+                });
+            });
+        });
+    }
+
+    fn finish_office_jump(&self, result: Result<(PathBuf, usize), String>) {
+        match result {
+            Ok((pdf, page)) => {
+                self.open_pdf_path(&pdf, Some(page), "Converted office document");
+            }
+            Err(error) => {
+                self.status
+                    .set_text(&format!("Could not convert office document: {error}"));
+            }
+        }
     }
 }
 
@@ -1435,6 +1571,88 @@ fn max_file_size_from_index(index: u32) -> u64 {
         4 => u64::MAX,
         _ => 8 * 1024 * 1024,
     }
+}
+
+fn file_for_hit(hit: &SearchHit) -> gio::File {
+    if let Some(uri) = hit.uri.as_deref() {
+        gio::File::for_uri(uri)
+    } else {
+        gio::File::for_path(&hit.path)
+    }
+}
+
+fn is_office_kind(kind: &str) -> bool {
+    matches!(
+        kind,
+        "DOCX document" | "ODT document" | "XLSX spreadsheet" | "DOC document"
+    )
+}
+
+fn convert_office_to_pdf(source: &std::path::Path) -> Result<PathBuf, String> {
+    let timestamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|duration| duration.as_nanos())
+        .unwrap_or(0);
+    let output_directory = glib::user_cache_dir()
+        .join("vela")
+        .join("office")
+        .join(format!("{}-{timestamp}", std::process::id()));
+    std::fs::create_dir_all(&output_directory)
+        .map_err(|error| format!("Could not create conversion directory: {error}"))?;
+
+    let output = if let Some(libreoffice) =
+        find_in_path("libreoffice").or_else(|| find_in_path("soffice"))
+    {
+        std::process::Command::new(libreoffice)
+            .arg("--headless")
+            .arg("--convert-to")
+            .arg("pdf")
+            .arg("--outdir")
+            .arg(&output_directory)
+            .arg(source)
+            .output()
+            .map_err(|error| format!("Could not run LibreOffice: {error}"))?
+    } else if let Some(flatpak) = find_in_path("flatpak") {
+        let installed = std::process::Command::new(&flatpak)
+            .args(["info", "org.libreoffice.LibreOffice"])
+            .status()
+            .map(|status| status.success())
+            .unwrap_or(false);
+        if !installed {
+            return Err("LibreOffice is not installed".to_string());
+        }
+        std::process::Command::new(&flatpak)
+            .arg("run")
+            .arg("org.libreoffice.LibreOffice")
+            .arg("--headless")
+            .arg("--convert-to")
+            .arg("pdf")
+            .arg("--outdir")
+            .arg(&output_directory)
+            .arg(source)
+            .output()
+            .map_err(|error| format!("Could not run LibreOffice: {error}"))?
+    } else {
+        return Err("LibreOffice is not available".to_string());
+    };
+
+    if !output.status.success() {
+        return Err(format!(
+            "LibreOffice conversion failed: {}",
+            String::from_utf8_lossy(&output.stderr).trim()
+        ));
+    }
+
+    let mut pdf = None;
+    let entries = std::fs::read_dir(&output_directory)
+        .map_err(|error| format!("Could not read conversion directory: {error}"))?;
+    for entry in entries.filter_map(Result::ok) {
+        if entry.path().extension().and_then(|ext| ext.to_str()) == Some("pdf") {
+            pdf = Some(entry.path());
+            break;
+        }
+    }
+    pdf.ok_or_else(|| "LibreOffice did not produce a PDF".to_string())
 }
 
 fn is_sagitta_kind(kind: &str) -> bool {

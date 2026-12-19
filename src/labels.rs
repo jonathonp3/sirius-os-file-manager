@@ -1,6 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
 
 use serde::{Deserialize, Serialize};
 
@@ -30,15 +31,17 @@ impl Labels {
         self.files.get(key.as_ref()).cloned().unwrap_or_default()
     }
 
-    pub fn set_labels(&mut self, path: &Path, labels: Vec<String>) -> Result<(), String> {
-        let key = path.to_string_lossy().to_string();
-        let labels = normalize_labels(labels);
-        if labels.is_empty() {
-            self.files.remove(&key);
-        } else {
-            self.files.insert(key, labels);
+    pub fn set_labels_many(&mut self, updates: &[(PathBuf, Vec<String>)]) -> Result<(), String> {
+        let mut syncs = Vec::with_capacity(updates.len());
+        for (path, labels) in updates {
+            let (before, after) = self.apply_labels(path, labels.clone());
+            syncs.push((path.clone(), before, after));
         }
-        self.save()
+        self.save()?;
+        for (path, before, after) in syncs {
+            sync_desktop_tags(&path, &before, &after);
+        }
+        Ok(())
     }
 
     pub fn search_map(&self) -> BTreeMap<PathBuf, Vec<String>> {
@@ -59,6 +62,52 @@ impl Labels {
         let text = serde_json::to_string_pretty(&stored)
             .map_err(|error| format!("Could not serialize labels: {error}"))?;
         fs::write(&self.path, text).map_err(|error| format!("Could not save labels: {error}"))
+    }
+
+    fn apply_labels(&mut self, path: &Path, labels: Vec<String>) -> (Vec<String>, Vec<String>) {
+        let key = path.to_string_lossy().to_string();
+        let before = self.labels_for(path);
+        let after = normalize_labels(labels);
+        if after.is_empty() {
+            self.files.remove(&key);
+        } else {
+            self.files.insert(key, after.clone());
+        }
+        (before, after)
+    }
+}
+
+fn sync_desktop_tags(path: &Path, before: &[String], after: &[String]) {
+    let path = path.to_string_lossy();
+    for label in before {
+        if !after
+            .iter()
+            .any(|new_label| new_label.eq_ignore_ascii_case(label))
+        {
+            let _ = Command::new("localsearch")
+                .arg("tag")
+                .arg(path.as_ref())
+                .arg("-d")
+                .arg(label)
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .status();
+        }
+    }
+    for label in after {
+        if !before
+            .iter()
+            .any(|old_label| old_label.eq_ignore_ascii_case(label))
+        {
+            let _ = Command::new("localsearch")
+                .arg("tag")
+                .arg(path.as_ref())
+                .arg("-a")
+                .arg(label)
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .status();
+        }
     }
 }
 

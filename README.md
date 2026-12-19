@@ -25,15 +25,17 @@ Early development. The initial 0.1 foundation currently provides:
 - File-content or file-name search mode with file-type/date filters, preset/custom location scope, and size limit
 - Clickable search results with file name, folder path, file type, and highlighted excerpts
 - Search result controls for Open Containing Folder (selects the file) and explicit Cancel
-- Basic local file labels (Labels… in the options menu) and label-filtered search
+- Multi-file local labels, label filtering, and LocalSearch desktop-tag mirroring
 - Open in Sagitta for text results, jumping to the matching line and search term
   (Sagitta 0.1.7 or newer)
 - Open PDF results in GNOME Papers at the matching page
+- Open office results at the matching page via LibreOffice-to-PDF conversion
+- Explicit opt-in remote content search for the current remote location (text, PDF, and office files)
 - Optional Vela-managed SQLite FTS5 index for whole-word content searches
 - Text/Markdown/HTML plus PDF, ODT, DOCX, XLSX, and legacy DOC extraction
 
-Tabs, icon view, file operations, richer label management, device mounts, and
-full network operations are still planned.
+Tabs, icon view, file operations, device mounts, and full network operations
+are still planned.
 
 ## Product goals
 
