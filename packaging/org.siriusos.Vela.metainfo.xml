@@ -21,6 +21,9 @@
   </categories>
   <url type="homepage">https://github.com/jonathonp3/sirius-os-file-manager</url>
   <releases>
+    <release version="0.1.29" date="2026-12-20">
+      <description><p>Add an Add Bookmark menu item and allow sidebar bookmarks to be dragged into a new order, persisted in bookmarks.json.</p></description>
+    </release>
     <release version="0.1.28" date="2026-12-20">
       <description><p>Add Ctrl+D to bookmark the current location. Show bookmarks in the sidebar with right-click Open and Remove Bookmark.</p></description>
     </release>

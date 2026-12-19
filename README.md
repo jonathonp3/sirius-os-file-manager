@@ -44,7 +44,8 @@ Early development. The initial 0.1 foundation currently provides:
 - Connect to Server with protocol, server/IP, username, port, and path fields for SFTP, SMB/CIFS, FTP, WebDAV/WebDAVS, NFS, and Nextcloud
 - Nextcloud Desktop sync folders listed in the sidebar
 - Resizable sidebar with ellipsized labels when narrowed
-- Ctrl+D bookmarks the current location; bookmarks appear in the sidebar and can be removed from their right-click menu
+- Ctrl+D or Add Bookmark bookmarks the current location; bookmarks appear in the sidebar and can be dragged to reorder them
+- Right-click a bookmark to Open or Remove it
 - Connect to Nextcloud over WebDAV with a username and app password without the desktop client
 - Native GVfs credential prompts for network mounts
 - Optional saved connections in the sidebar; labels and URIs are stored without passwords

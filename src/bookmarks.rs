@@ -60,6 +60,41 @@ impl BookmarkStore {
         Ok(true)
     }
 
+    pub fn reorder(
+        &mut self,
+        source_uri: &str,
+        target_uri: &str,
+        after: bool,
+    ) -> Result<bool, String> {
+        if source_uri == target_uri {
+            return Ok(false);
+        }
+        let Some(source_index) = self
+            .bookmarks
+            .iter()
+            .position(|bookmark| bookmark.uri == source_uri)
+        else {
+            return Ok(false);
+        };
+        let bookmark = self.bookmarks.remove(source_index);
+        let Some(target_index) = self
+            .bookmarks
+            .iter()
+            .position(|bookmark| bookmark.uri == target_uri)
+        else {
+            self.bookmarks.insert(source_index, bookmark);
+            return Ok(false);
+        };
+        let insert_at = if after {
+            target_index + 1
+        } else {
+            target_index
+        };
+        self.bookmarks.insert(insert_at, bookmark);
+        self.save()?;
+        Ok(true)
+    }
+
     fn save(&self) -> Result<(), String> {
         if let Some(parent) = self.path.parent() {
             std::fs::create_dir_all(parent).map_err(|error| error.to_string())?;
@@ -94,7 +129,17 @@ mod tests {
                 .unwrap()
         );
         assert_eq!(store.bookmarks().len(), 1);
+        store
+            .add("Two".to_string(), "file:///home/two".to_string())
+            .unwrap();
+        assert!(
+            store
+                .reorder("file:///home/two", "file:///home/test", false)
+                .unwrap()
+        );
+        assert_eq!(store.bookmarks()[0].uri, "file:///home/two");
         assert!(store.remove("file:///home/test").unwrap());
+        assert!(store.remove("file:///home/two").unwrap());
         assert!(store.bookmarks().is_empty());
         let _ = std::fs::remove_file(&store.path);
     }

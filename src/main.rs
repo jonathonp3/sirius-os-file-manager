@@ -356,6 +356,7 @@ fn build_ui(application: &adw::Application) {
     file_menu.append(Some("Move to Trash"), Some("win.trash"));
     file_menu.append(Some("Delete Permanently"), Some("win.delete-permanently"));
     file_menu.append(Some("Copy Path"), Some("win.copy-path"));
+    file_menu.append(Some("Add Bookmark"), Some("win.bookmark"));
     file_menu.append(Some("Connect to Server…"), Some("win.connect-server"));
     file_menu.append(Some("Connect to Nextcloud…"), Some("win.connect-nextcloud"));
     file_menu.append(Some("Settings…"), Some("win.settings"));
@@ -718,6 +719,9 @@ fn build_ui(application: &adw::Application) {
     });
     add_state_action(&window, "copy-path", &state, |state| {
         state.copy_selected_paths()
+    });
+    add_state_action(&window, "bookmark", &state, |state| {
+        state.bookmark_current()
     });
     add_state_action(&window, "connect-server", &state, |state| {
         state.connect_to_server_dialog(0)
@@ -2598,6 +2602,16 @@ impl AppState {
             Err(error) => self
                 .status
                 .set_text(&format!("Could not save bookmark: {error}")),
+        }
+    }
+
+    fn reorder_bookmark(self: &Rc<Self>, source_uri: &str, target_uri: &str, after: bool) {
+        let result = self
+            .bookmarks
+            .borrow_mut()
+            .reorder(source_uri, target_uri, after);
+        if matches!(result, Ok(true)) {
+            self.refresh_sidebar();
         }
     }
 
@@ -4865,6 +4879,34 @@ fn place_row(place: &Place) -> gtk::ListBoxRow {
         }
     });
     row.add_controller(gesture);
+
+    if let Some(bookmark_uri) = place.bookmark_uri.clone() {
+        let drag_source = gtk::DragSource::new();
+        drag_source.set_actions(gtk::gdk::DragAction::MOVE);
+        let uri_for_drag = bookmark_uri.clone();
+        drag_source.connect_prepare(move |_, _, _| {
+            let value = glib::Value::from(uri_for_drag.clone());
+            Some(gtk::gdk::ContentProvider::for_value(&value))
+        });
+        row.add_controller(drag_source);
+
+        let drop_target = gtk::DropTarget::new(glib::Type::STRING, gtk::gdk::DragAction::MOVE);
+        let target_uri = bookmark_uri;
+        let row_for_drop = row.clone();
+        drop_target.connect_drop(move |_, value, _, y| {
+            let Some(source_uri) = value.get::<String>().ok() else {
+                return false;
+            };
+            let Some(state) = CURRENT_APP.with(|slot| slot.borrow().clone()) else {
+                return false;
+            };
+            let after = y > f64::from(row_for_drop.height().max(1)) / 2.0;
+            state.reorder_bookmark(&source_uri, &target_uri, after);
+            true
+        });
+        row.add_controller(drop_target);
+    }
+
     row
 }
 
