@@ -37,7 +37,11 @@ roadmap, and networking design. Implementation has not started yet.
 - Home, common folders, bookmarks, recent, trash, drives, and network locations
 - Open, copy, cut, paste, move, rename, new folder, trash, restore, and delete
 - Drag and drop, multi-selection, hidden files, copy path, and “Open terminal here”
-- File properties, previews, thumbnails, permissions, and metadata
+- Folders-before-files sorting by default, double-click activation, thumbnail
+  previews, async folder item counts, and short readable timestamps
+- File properties, previews, permissions, and metadata
+- Permanent-delete preference; Trash remains the default and Shift+Delete confirms
+  a permanent delete
 - Filename search with location/type filters
 - Mounted drives, removable media, MTP/camera devices, and basic Connect to Server
 - Operation queue with progress, cancellation, conflict resolution, and readable errors
@@ -64,6 +68,8 @@ roadmap, and networking design. Implementation has not started yet.
 - Custom context-menu actions
 - Optional per-repository Git status
 - Configurable shortcuts and per-folder view preferences
+- Optional **Projects** collection for Git/GitHub repositories, sorted by name
+  without moving or changing their real paths
 
 ### 0.4 — Search and labels
 
@@ -97,6 +103,10 @@ Nautilus. The right change is mainly sequencing, not cutting features:
    sync-folder detection can follow after remote file management is reliable.
 5. Add explicit conflict handling for overwrite/skip/keep-both, cross-filesystem
    moves, symlink policy, and operation retry.
+6. GitHub/Git project grouping should be a virtual collection, not a moved or
+   copied directory. Keep the real path, scan configured project roots, and let
+   Home optionally show project folders under **Projects** instead of the flat
+   home list.
 
 See [docs/FEATURES.md](docs/FEATURES.md) for the full checklist and
 [docs/NETWORKING.md](docs/NETWORKING.md) for Nautilus-style network behavior.

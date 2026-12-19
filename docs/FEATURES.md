@@ -21,6 +21,11 @@ foundation.
 - [ ] Icon view with adjustable icon sizes
 - [ ] Detailed list view with sortable columns
 - [ ] Sorting by name, type, size, modified time, and permissions
+- [ ] Sort folders before files by default, with an optional toggle
+- [ ] Double-click opens items; single-click selects; Enter opens the selection
+- [ ] Thumbnail previews with asynchronous generation and cache
+- [ ] Folder item counts shown asynchronously in list/status where available
+- [ ] Short timestamp format: Today/Yesterday with time, recent weekday, or date
 - [ ] Show/hide hidden files
 - [ ] Sidebar: Home, Desktop, Documents, Downloads, Music, Pictures, Videos, Recent, Trash
 - [ ] Sidebar: bookmarks, mounted drives, removable media, Other Locations, Network
@@ -31,6 +36,7 @@ foundation.
 - [ ] Open and Open With
 - [ ] Copy, cut, paste, move, rename, new folder
 - [ ] Trash, restore from trash, and permanent delete with confirmation
+- [ ] Permanent-delete toggle/preference (off by default) plus Shift+Delete
 - [ ] Multi-selection, select all, invert selection
 - [ ] Drag and drop between folders, tabs, and split panes
 - [ ] Copy path and Open Terminal Here
@@ -92,6 +98,22 @@ requirements.
 - [ ] Optional per-folder Git status indicators
 - [ ] Configurable shortcuts
 - [ ] Per-folder view preferences
+- [ ] Optional Projects collection for Git repositories
+
+## Projects / Git repository collection
+
+- [ ] **Projects** sidebar category listing repositories sorted by name
+- [ ] Detect repositories by `.git` directory or `.git` file (worktrees)
+- [ ] Configurable project roots; optionally include direct children of Home
+- [ ] GitHub-remote-only or all-Git-repositories mode
+- [ ] Show repository name, full path, and optionally branch/remote without
+      requiring network access
+- [ ] “Group Git projects from Home” option so Home shows a Projects category
+      instead of a flat, overwhelming folder list
+- [ ] Real paths remain unchanged; grouping is display-only and all file
+      operations still target the original location
+- [ ] Refresh asynchronously and cache project metadata; detect new/removed
+      repositories without blocking the file view
 
 ## Content search and labels
 
