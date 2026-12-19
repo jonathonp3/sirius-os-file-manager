@@ -21,6 +21,9 @@
   </categories>
   <url type="homepage">https://github.com/jonathonp3/sirius-os-file-manager</url>
   <releases>
+    <release version="0.1.13" date="2026-12-19">
+      <description><p>Increase icon-view density by removing the default seven-column cap, using 48px icons, 80px cells, and compact labels for a Nautilus-like full-width grid.</p></description>
+    </release>
     <release version="0.1.12" date="2026-12-19">
       <description><p>Use compact single-line list rows so the main view shows Nautilus-like density, and show persistent scrollbars in the sidebar and file/search areas.</p></description>
     </release>
