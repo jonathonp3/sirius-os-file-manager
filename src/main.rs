@@ -1160,7 +1160,7 @@ impl AppState {
         let dialog = adw::MessageDialog::new(
             Some(&self.window),
             Some("Connect to Server"),
-            Some("Enter a host or full URI. The connection is mounted with GVfs."),
+            Some("Enter the server details. Credentials are requested when needed."),
         );
         let scheme = gtk::DropDown::from_strings(&[
             "SFTP",
@@ -1170,18 +1170,40 @@ impl AppState {
             "WebDAV (TLS)",
             "NFS",
         ]);
-        let address = gtk::Entry::new();
-        address.set_placeholder_text(Some("user@host or sftp://user@host/path"));
-        address.set_activates_default(true);
+        let server = gtk::Entry::new();
+        server.set_placeholder_text(Some("IP address or hostname, e.g. 192.168.1.20"));
+        server.set_activates_default(true);
+        let username = gtk::Entry::new();
+        username.set_placeholder_text(Some("Username (optional), e.g. jonathon"));
+        let port = gtk::Entry::new();
+        port.set_placeholder_text(Some("Port (optional), e.g. 22"));
+        let path = gtk::Entry::new();
+        path.set_placeholder_text(Some("Path (optional), e.g. /home/jonathon"));
         let name_entry = gtk::Entry::new();
         name_entry.set_placeholder_text(Some("Connection name (optional)"));
         let save_connection = gtk::CheckButton::with_label("Save connection to sidebar");
-        let box_ = gtk::Box::new(gtk::Orientation::Vertical, 6);
-        box_.append(&scheme);
-        box_.append(&address);
-        box_.append(&name_entry);
-        box_.append(&save_connection);
-        dialog.set_extra_child(Some(&box_));
+
+        let grid = gtk::Grid::new();
+        grid.set_column_spacing(8);
+        grid.set_row_spacing(6);
+        let add_row = |row: i32, label: &str, widget: &gtk::Entry| {
+            let label = gtk::Label::new(Some(label));
+            label.set_xalign(0.0);
+            grid.attach(&label, 0, row, 1, 1);
+            widget.set_hexpand(true);
+            grid.attach(widget, 1, row, 1, 1);
+        };
+        let protocol_label = gtk::Label::new(Some("Protocol"));
+        protocol_label.set_xalign(0.0);
+        grid.attach(&protocol_label, 0, 0, 1, 1);
+        grid.attach(&scheme, 1, 0, 1, 1);
+        add_row(1, "Server", &server);
+        add_row(2, "Username", &username);
+        add_row(3, "Port", &port);
+        add_row(4, "Path", &path);
+        add_row(5, "Name", &name_entry);
+        grid.attach(&save_connection, 0, 6, 2, 1);
+        dialog.set_extra_child(Some(&grid));
         dialog.add_response("cancel", "Cancel");
         dialog.add_response("connect", "Connect");
         dialog.set_default_response(Some("connect"));
@@ -1190,30 +1212,39 @@ impl AppState {
         dialog.connect_response(None, move |dialog: &adw::MessageDialog, response| {
             if response == "connect" {
                 if let Some(state) = weak.upgrade() {
-                    let address = address.text().trim().to_string();
-                    if address.is_empty() {
-                        state.status.set_text("Enter a server or URI");
+                    let server_text = server.text().trim().to_string();
+                    if server_text.is_empty() {
+                        state.status.set_text("Enter a server or IP address");
                     } else {
-                        let uri = if address.contains("://") {
-                            address.clone()
-                        } else {
-                            let scheme = match scheme.selected() {
-                                0 => "sftp",
-                                1 => "smb",
-                                2 => "ftp",
-                                3 => "dav",
-                                4 => "davs",
-                                5 => "nfs",
-                                _ => "sftp",
-                            };
-                            format!("{scheme}://{address}")
+                        let scheme = match scheme.selected() {
+                            0 => "sftp",
+                            1 => "smb",
+                            2 => "ftp",
+                            3 => "dav",
+                            4 => "davs",
+                            5 => "nfs",
+                            _ => "sftp",
                         };
+                        let username_text = username.text().trim().to_string();
+                        let port_text = port.text().trim().to_string();
+                        let path_text = path.text().trim().to_string();
+                        let uri = build_connection_uri(
+                            scheme,
+                            &server_text,
+                            &username_text,
+                            &port_text,
+                            &path_text,
+                        );
                         let save_label = save_connection.is_active().then(|| {
                             let name = name_entry.text().trim().to_string();
-                            if name.is_empty() {
-                                address.clone()
-                            } else {
+                            if !name.is_empty() {
                                 name
+                            } else if server_text.contains("://") {
+                                connections::sanitize_uri(&uri)
+                            } else if !username_text.is_empty() {
+                                format!("{username_text}@{server_text}")
+                            } else {
+                                server_text.clone()
                             }
                         });
                         state.connect_to_location(&uri, save_label);
@@ -2521,6 +2552,46 @@ fn format_time(value: Option<glib::DateTime>) -> String {
         .unwrap_or_default()
 }
 
+fn build_connection_uri(
+    scheme: &str,
+    server: &str,
+    username: &str,
+    port: &str,
+    path: &str,
+) -> String {
+    let server = server.trim();
+    if server.contains("://") {
+        return server.to_string();
+    }
+    let username = username.trim();
+    let host = if !username.is_empty() && server.contains('@') {
+        server
+            .rsplit_once('@')
+            .map(|(_, host)| host)
+            .unwrap_or(server)
+    } else {
+        server
+    };
+    let mut authority = if username.is_empty() {
+        host.to_string()
+    } else {
+        format!("{username}@{host}")
+    };
+    if !port.is_empty() {
+        authority.push(':');
+        authority.push_str(port.trim());
+    }
+    let uri = format!("{scheme}://{authority}");
+    let path = path.trim();
+    if path.is_empty() {
+        uri
+    } else if path.starts_with('/') {
+        format!("{uri}{}", glib::uri_escape_string(path, Some("/"), true))
+    } else {
+        format!("{uri}/{}", glib::uri_escape_string(path, Some("/"), true))
+    }
+}
+
 fn needs_network_mount(uri: &str) -> bool {
     let scheme = uri.split("://").next().unwrap_or_default();
     matches!(
@@ -3420,6 +3491,26 @@ mod tests {
         let second = copy_destination(&root, &source);
         assert_eq!(second.file_name().unwrap(), "notes (copy 2).txt");
         std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn connection_fields_build_sftp_uris() {
+        assert_eq!(
+            build_connection_uri("sftp", "192.168.1.20", "jonathon", "22", "/home/jonathon"),
+            "sftp://jonathon@192.168.1.20:22/home/jonathon"
+        );
+        assert_eq!(
+            build_connection_uri("sftp", "server.local", "", "", ""),
+            "sftp://server.local"
+        );
+        assert_eq!(
+            build_connection_uri("sftp", "server.local", "user", "", "My Files"),
+            "sftp://user@server.local/My%20Files"
+        );
+        assert_eq!(
+            build_connection_uri("sftp", "sftp://user@other@example.test/x", "", "", ""),
+            "sftp://user@other@example.test/x"
+        );
     }
 
     #[test]

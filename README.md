@@ -24,7 +24,8 @@ Early development. The initial 0.1 foundation currently provides:
 - Folder-first sorting option, hidden-file toggle, short timestamps, file type/size details
 - Double-click opens folders in Vela and files in the default application
 - Home, common XDG folders, Other Locations, Network, and Trash sidebar shortcuts
-- Connect to Server for SFTP, SMB/CIFS, FTP, WebDAV/WebDAVS, and NFS through GVfs with native credential prompts
+- Connect to Server with protocol, server/IP, username, port, and path fields for SFTP, SMB/CIFS, FTP, WebDAV/WebDAVS, and NFS
+- Native GVfs credential prompts for network mounts
 - Optional saved connections in the sidebar; labels and URIs are stored without passwords
 - Remote copy/move between local and GVfs locations, including SFTP upload/download
 - Local file actions: New Folder, Rename, Copy, Cut, Paste, Trash, permanent delete, Copy Path

@@ -18,7 +18,8 @@ desktop.
 
 ### Connect to Server
 
-The connection dialog accepts a URI or host and exposes supported schemes:
+The connection dialog accepts separate protocol, server/IP, username, port, and
+path fields, and also accepts a full URI. Supported schemes:
 
 ```text
 sftp://[user@]host[:port]/path

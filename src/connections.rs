@@ -64,7 +64,7 @@ impl ConnectionStore {
     }
 }
 
-fn sanitize_uri(uri: &str) -> String {
+pub fn sanitize_uri(uri: &str) -> String {
     let Some(scheme_end) = uri.find("://") else {
         return uri.trim().to_string();
     };
