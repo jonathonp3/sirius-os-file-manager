@@ -2660,7 +2660,7 @@ impl AppState {
         ));
         menu.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
         menu.append(&context_menu_button(
-            "Compress to ZIP",
+            "Compress",
             weak.clone(),
             &popover,
             |state| state.compress_selected(),

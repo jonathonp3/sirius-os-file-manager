@@ -21,6 +21,9 @@
   </categories>
   <url type="homepage">https://github.com/jonathonp3/sirius-os-file-manager</url>
   <releases>
+    <release version="0.1.22" date="2026-12-20">
+      <description><p>Rename the file context-menu compression entry from Compress to ZIP to Compress, matching the dialog that supports TAR, ZIP, and encrypted ZIP.</p></description>
+    </release>
     <release version="0.1.21" date="2026-12-20">
       <description><p>Fix Delete and Shift+Delete shortcuts by handling the keys directly in the window key controller, while leaving text fields alone.</p></description>
     </release>
