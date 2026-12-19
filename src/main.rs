@@ -18,7 +18,7 @@ const APP_ID: &str = "org.siriusos.Vela";
 const FILE_ATTRIBUTES: &str = "standard::name,standard::display-name,standard::type,standard::icon,standard::content-type,standard::is-hidden,standard::size,time::modified";
 
 mod search;
-use search::{SearchEvent, SearchHit, SearchOptions};
+use search::{FileTypeFilter, SearchEvent, SearchHit, SearchOptions};
 
 thread_local! {
     static CURRENT_APP: RefCell<Option<Rc<AppState>>> = const { RefCell::new(None) };
@@ -62,6 +62,10 @@ struct AppState {
     search_selection: gtk::SingleSelection,
     search_open_folder_button: gtk::Button,
     search_cancel_button: gtk::Button,
+    search_mode: gtk::DropDown,
+    search_type: gtk::DropDown,
+    search_date: gtk::DropDown,
+    search_query: RefCell<Option<String>>,
     search_rx: RefCell<Option<Receiver<SearchEvent>>>,
     search_cancel: RefCell<Option<Arc<AtomicBool>>>,
 }
@@ -208,14 +212,36 @@ fn build_ui(application: &adw::Application) {
     search_open_folder_button.set_sensitive(false);
     let search_cancel_button = gtk::Button::with_label("Cancel");
     search_cancel_button.set_sensitive(false);
+    let search_mode = gtk::DropDown::from_strings(&["Contents", "File names"]);
+    search_mode.set_tooltip_text(Some("Search file contents or file names"));
+    let search_type = gtk::DropDown::from_strings(&[
+        "All types",
+        "Text & code",
+        "Documents",
+        "Images",
+        "Audio",
+        "Video",
+        "Archives",
+    ]);
+    search_type.set_tooltip_text(Some("File type filter"));
+    let search_date =
+        gtk::DropDown::from_strings(&["Any time", "Last 24 hours", "Last 7 days", "Last 30 days"]);
+    search_date.set_tooltip_text(Some("Modified date filter"));
+    let search_filters = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+    search_filters.set_margin_top(6);
+    search_filters.set_margin_start(8);
+    search_filters.set_margin_end(8);
+    search_filters.append(&search_mode);
+    search_filters.append(&search_type);
+    search_filters.append(&search_date);
     let search_actions = gtk::Box::new(gtk::Orientation::Horizontal, 6);
-    search_actions.set_margin_top(6);
     search_actions.set_margin_bottom(6);
     search_actions.set_margin_start(8);
     search_actions.set_margin_end(8);
     search_actions.append(&search_open_folder_button);
     search_actions.append(&search_cancel_button);
     let search_page = gtk::Box::new(gtk::Orientation::Vertical, 0);
+    search_page.append(&search_filters);
     search_page.append(&search_actions);
     search_page.append(&search_scroll);
 
@@ -274,6 +300,10 @@ fn build_ui(application: &adw::Application) {
         search_selection,
         search_open_folder_button,
         search_cancel_button,
+        search_mode,
+        search_type,
+        search_date,
+        search_query: RefCell::new(None),
         search_rx: RefCell::new(None),
         search_cancel: RefCell::new(None),
     });
@@ -349,13 +379,11 @@ fn build_ui(application: &adw::Application) {
         if let Some(state) = weak.upgrade() {
             state.start_search(
                 entry.text().as_str(),
-                SearchOptions {
-                    case_sensitive: search_case.is_active(),
-                    whole_word: search_whole.is_active(),
-                    regex: search_regex.is_active(),
-                    include_hidden: state.show_hidden.get(),
-                    ..SearchOptions::default()
-                },
+                state.search_options(
+                    search_case.is_active(),
+                    search_whole.is_active(),
+                    search_regex.is_active(),
+                ),
             );
         }
     });
@@ -445,6 +473,19 @@ fn build_ui(application: &adw::Application) {
 }
 
 impl AppState {
+    fn search_options(&self, case_sensitive: bool, whole_word: bool, regex: bool) -> SearchOptions {
+        SearchOptions {
+            case_sensitive,
+            whole_word,
+            regex,
+            include_hidden: self.show_hidden.get(),
+            filenames_only: self.search_mode.selected() == 1,
+            file_type: file_type_from_index(self.search_type.selected()),
+            modified_within_secs: date_limit_from_index(self.search_date.selected()),
+            ..SearchOptions::default()
+        }
+    }
+
     fn navigate_from_text(self: &Rc<Self>, text: &str) {
         let Some(file) = file_from_text(text) else {
             self.status.set_text("Enter a path or URI");
@@ -611,6 +652,7 @@ impl AppState {
             return;
         };
         self.cancel_search();
+        *self.search_query.borrow_mut() = Some(query.to_string());
         let cancel = Arc::new(AtomicBool::new(false));
         *self.search_cancel.borrow_mut() = Some(cancel.clone());
         let (sender, receiver) = mpsc::channel();
@@ -809,7 +851,11 @@ fn search_result_factory() -> gtk::SignalListItemFactory {
         name.set_text(&hit.name);
         path.set_text(&format!("{} · {}", hit.parent, hit.kind));
         excerpt.set_markup(&hit.excerpt_markup);
-        excerpt.set_tooltip_text(Some(&hit.excerpt));
+        let tooltip = hit
+            .line
+            .map(|line| format!("Line {line} · {}", hit.excerpt))
+            .unwrap_or_else(|| hit.excerpt.clone());
+        excerpt.set_tooltip_text(Some(&tooltip));
     });
     factory
 }
@@ -998,4 +1044,25 @@ fn file_from_text(text: &str) -> Option<gio::File> {
         PathBuf::from(text)
     };
     Some(gio::File::for_path(path))
+}
+
+fn file_type_from_index(index: u32) -> FileTypeFilter {
+    match index {
+        1 => FileTypeFilter::TextAndCode,
+        2 => FileTypeFilter::Documents,
+        3 => FileTypeFilter::Images,
+        4 => FileTypeFilter::Audio,
+        5 => FileTypeFilter::Video,
+        6 => FileTypeFilter::Archives,
+        _ => FileTypeFilter::All,
+    }
+}
+
+fn date_limit_from_index(index: u32) -> Option<u64> {
+    match index {
+        1 => Some(24 * 60 * 60),
+        2 => Some(7 * 24 * 60 * 60),
+        3 => Some(30 * 24 * 60 * 60),
+        _ => None,
+    }
 }

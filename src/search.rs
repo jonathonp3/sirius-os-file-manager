@@ -9,6 +9,23 @@ use std::sync::mpsc::Sender;
 use regex::{Regex, RegexBuilder};
 use walkdir::WalkDir;
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FileTypeFilter {
+    All,
+    TextAndCode,
+    Documents,
+    Images,
+    Audio,
+    Video,
+    Archives,
+}
+
+impl Default for FileTypeFilter {
+    fn default() -> Self {
+        Self::All
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct SearchOptions {
     pub case_sensitive: bool,
@@ -16,6 +33,9 @@ pub struct SearchOptions {
     pub regex: bool,
     pub include_hidden: bool,
     pub max_file_size: u64,
+    pub filenames_only: bool,
+    pub file_type: FileTypeFilter,
+    pub modified_within_secs: Option<u64>,
 }
 
 impl Default for SearchOptions {
@@ -26,6 +46,9 @@ impl Default for SearchOptions {
             regex: false,
             include_hidden: false,
             max_file_size: 8 * 1024 * 1024,
+            filenames_only: false,
+            file_type: FileTypeFilter::All,
+            modified_within_secs: None,
         }
     }
 }
@@ -38,6 +61,7 @@ pub struct SearchHit {
     pub kind: String,
     pub excerpt: String,
     pub excerpt_markup: String,
+    pub line: Option<usize>,
 }
 
 #[derive(Debug)]
@@ -118,22 +142,57 @@ fn run_search(
             let _ = sender.send(SearchEvent::Progress { scanned, hits });
         }
         let path = entry.path();
-        if entry.metadata().map(|metadata| metadata.len()).unwrap_or(0) > options.max_file_size {
+        if !matches_type_filter(path, options.file_type) {
+            continue;
+        }
+        let metadata = entry.metadata().ok();
+        if let Some(limit) = options.modified_within_secs {
+            let Some(modified) = metadata
+                .as_ref()
+                .and_then(|metadata| metadata.modified().ok())
+            else {
+                continue;
+            };
+            let Ok(age) = modified.elapsed() else {
+                continue;
+            };
+            if age.as_secs() > limit {
+                continue;
+            }
+        }
+        let Some(name) = path
+            .file_name()
+            .map(|name| name.to_string_lossy().to_string())
+        else {
+            continue;
+        };
+        let parent = path
+            .parent()
+            .map(|parent| parent.display().to_string())
+            .unwrap_or_default();
+        let kind = kind_for_path(path);
+        if options.filenames_only {
+            if regex.is_match(&name) {
+                hits += 1;
+                let _ = sender.send(SearchEvent::Hit(SearchHit {
+                    path: path.to_path_buf(),
+                    name: name.clone(),
+                    parent,
+                    kind,
+                    excerpt: name.clone(),
+                    excerpt_markup: markup_for_matches(&name, regex),
+                    line: None,
+                }));
+            }
+            continue;
+        }
+        if metadata.map(|metadata| metadata.len()).unwrap_or(0) > options.max_file_size {
             continue;
         }
         match extract_text(path) {
             Ok(Some(text)) => {
-                if let Some((excerpt, excerpt_markup)) = find_match(&text, regex) {
+                if let Some((excerpt, excerpt_markup, line)) = find_match(&text, regex) {
                     hits += 1;
-                    let name = path
-                        .file_name()
-                        .map(|name| name.to_string_lossy().to_string())
-                        .unwrap_or_else(|| path.display().to_string());
-                    let parent = path
-                        .parent()
-                        .map(|parent| parent.display().to_string())
-                        .unwrap_or_default();
-                    let kind = kind_for_path(path);
                     let _ = sender.send(SearchEvent::Hit(SearchHit {
                         path: path.to_path_buf(),
                         name,
@@ -141,6 +200,7 @@ fn run_search(
                         kind,
                         excerpt,
                         excerpt_markup,
+                        line: Some(line),
                     }));
                 }
             }
@@ -165,12 +225,74 @@ fn is_hidden(path: &Path) -> bool {
         .is_some_and(|name| name.starts_with('.'))
 }
 
-fn kind_for_path(path: &Path) -> String {
-    let extension = path
-        .extension()
+fn extension(path: &Path) -> String {
+    path.extension()
         .and_then(|extension| extension.to_str())
         .map(|extension| extension.to_ascii_lowercase())
-        .unwrap_or_default();
+        .unwrap_or_default()
+}
+
+fn matches_type_filter(path: &Path, filter: FileTypeFilter) -> bool {
+    if filter == FileTypeFilter::All {
+        return true;
+    }
+    let extension = extension(path);
+    match filter {
+        FileTypeFilter::All => true,
+        FileTypeFilter::TextAndCode => matches!(
+            extension.as_str(),
+            "txt"
+                | "md"
+                | "markdown"
+                | "html"
+                | "htm"
+                | "json"
+                | "yaml"
+                | "yml"
+                | "toml"
+                | "ini"
+                | "conf"
+                | "cfg"
+                | "log"
+                | "sh"
+                | "bash"
+                | "zsh"
+                | "py"
+                | "rs"
+                | "js"
+                | "ts"
+                | "tsx"
+                | "jsx"
+                | "css"
+                | "xml"
+                | ""
+        ),
+        FileTypeFilter::Documents => {
+            matches!(extension.as_str(), "pdf" | "odt" | "docx" | "xlsx" | "doc")
+        }
+        FileTypeFilter::Images => matches!(
+            extension.as_str(),
+            "png" | "jpg" | "jpeg" | "gif" | "webp" | "bmp" | "tiff" | "svg" | "heic" | "avif"
+        ),
+        FileTypeFilter::Audio => matches!(
+            extension.as_str(),
+            "mp3" | "flac" | "ogg" | "opus" | "wav" | "m4a" | "aac"
+        ),
+        FileTypeFilter::Video => {
+            matches!(
+                extension.as_str(),
+                "mp4" | "mkv" | "webm" | "mov" | "avi" | "m4v"
+            )
+        }
+        FileTypeFilter::Archives => matches!(
+            extension.as_str(),
+            "zip" | "7z" | "tar" | "gz" | "xz" | "zst" | "rar" | "bz2"
+        ),
+    }
+}
+
+fn kind_for_path(path: &Path) -> String {
+    let extension = extension(path);
     match extension.as_str() {
         "pdf" => "PDF document",
         "odt" => "ODT document",
@@ -320,8 +442,8 @@ fn strip_markup_text(input: &str) -> String {
         .replace("&nbsp;", " ")
 }
 
-fn find_match(text: &str, regex: &Regex) -> Option<(String, String)> {
-    for line in text.lines() {
+fn find_match(text: &str, regex: &Regex) -> Option<(String, String, usize)> {
+    for (index, line) in text.lines().enumerate() {
         if let Some(matched) = regex.find(line) {
             let mut start = matched.start().saturating_sub(80);
             while !line.is_char_boundary(start) {
@@ -335,7 +457,11 @@ fn find_match(text: &str, regex: &Regex) -> Option<(String, String)> {
             if snippet.is_empty() {
                 continue;
             }
-            return Some((snippet.to_string(), markup_for_matches(snippet, regex)));
+            return Some((
+                snippet.to_string(),
+                markup_for_matches(snippet, regex),
+                index + 1,
+            ));
         }
     }
     None
@@ -448,5 +574,61 @@ mod tests {
         });
         assert!(cancelled);
         fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn filename_search_matches_names_without_extracting_contents() {
+        let root = temp_fixture();
+        fs::write(root.join("needle.txt"), "unrelated contents\n").unwrap();
+        fs::write(root.join("other.txt"), "needle in contents only\n").unwrap();
+        let options = SearchOptions {
+            whole_word: false,
+            filenames_only: true,
+            ..SearchOptions::default()
+        };
+        let pattern = build_pattern("needle", &options);
+        let regex = RegexBuilder::new(&pattern)
+            .case_insensitive(!options.case_sensitive)
+            .build()
+            .unwrap();
+        let (sender, receiver) = std::sync::mpsc::channel();
+        run_search(
+            &root,
+            &regex,
+            options,
+            Arc::new(AtomicBool::new(false)),
+            sender,
+        );
+        let hits: Vec<SearchHit> = receiver
+            .into_iter()
+            .filter_map(|event| match event {
+                SearchEvent::Hit(hit) => Some(hit),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0].name, "needle.txt");
+        assert!(hits[0].line.is_none());
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn file_type_filter_matches_expected_groups() {
+        assert!(matches_type_filter(
+            Path::new("notes.md"),
+            FileTypeFilter::TextAndCode
+        ));
+        assert!(matches_type_filter(
+            Path::new("report.docx"),
+            FileTypeFilter::Documents
+        ));
+        assert!(!matches_type_filter(
+            Path::new("song.mp3"),
+            FileTypeFilter::Documents
+        ));
+        assert!(matches_type_filter(
+            Path::new("archive.tar.gz"),
+            FileTypeFilter::Archives
+        ));
     }
 }

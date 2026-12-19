@@ -55,7 +55,7 @@ foundation.
 
 ### Search
 
-- [ ] Filename search with location and file-type filters
+- [x] Filename search in the current location with file-type and modified-date filters
 - [x] Content search with case-sensitive, whole-word/partial, and regex options
 - [x] Search progress and cancellation for long scans
 
@@ -126,7 +126,8 @@ requirements.
 - [ ] Jump to the match where the viewer/format supports it
 - [x] Built-in search engine; no shelling out to `find`/`grep` per query
 - [ ] User-defined file labels/tags
-- [ ] Filter by location, file type, date, and label
+- [x] Filter by file type and modified date
+- [ ] Filter by location and label
 - [x] Search progress and cancellation
 - [ ] Local-only indexing by default; remote content search explicitly opt-in
 

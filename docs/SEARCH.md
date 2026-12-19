@@ -13,7 +13,9 @@ optional regular expressions.
 The first search increment is implemented:
 
 - Recursive content search rooted at the current local folder
+- File-name search mode for the same recursive scope
 - Case-sensitive, whole-word/partial, and regular-expression toggles
+- File-type and modified-date filters
 - Text, Markdown, HTML, PDF, ODT, DOCX, XLSX, and legacy DOC extraction
 - Streamed result rows with file name, folder path, file type, and highlighted
   match excerpt
@@ -23,8 +25,8 @@ The first search increment is implemented:
   hidden-file handling, and byte-safe highlighting
 - Search helper failures are reported as status warnings
 
-Not yet implemented: search scope/type/date filters, jump-to-match in a viewer,
-configurable size limits, and the optional search index.
+Not yet implemented: arbitrary location scopes, label filters, jump-to-match in
+a viewer, configurable size limits, and the optional search index.
 
 ## DocSearchPro as a reference
 
