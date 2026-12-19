@@ -21,6 +21,9 @@
   </categories>
   <url type="homepage">https://github.com/jonathonp3/sirius-os-file-manager</url>
   <releases>
+    <release version="0.1.9" date="2026-12-19">
+      <description><p>Add an empty-space right-click menu with New Folder, new txt/md/odt documents, Open With, Open in Console, Paste, and Select All. Add Ctrl+A and Ctrl+Alt+T shortcuts.</p></description>
+    </release>
     <release version="0.1.8" date="2026-12-19">
       <description><p>Add Ctrl+Z undo for local copy, move, rename, new-folder, and compress operations. Simplify compression to ZIP and run it off the main thread with a live status dialog.</p></description>
     </release>

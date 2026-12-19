@@ -110,12 +110,20 @@ struct BrowserTab {
     history_index: usize,
 }
 
+#[derive(Clone, Copy)]
+enum NewDocumentKind {
+    Text,
+    Markdown,
+    Odt,
+}
+
 #[derive(Clone, Debug)]
 enum UndoEntry {
     Copy { paths: Vec<PathBuf> },
     Move { pairs: Vec<(PathBuf, PathBuf)> },
     Rename { from: PathBuf, to: PathBuf },
     NewFolder { path: PathBuf },
+    NewFile { path: PathBuf },
     Compress { path: PathBuf },
 }
 
@@ -340,6 +348,8 @@ fn build_ui(application: &adw::Application) {
     grid_view.set_max_columns(6);
     grid_view.set_hexpand(true);
     grid_view.set_vexpand(true);
+    attach_empty_space_context_menu(&list_view);
+    attach_empty_space_context_menu(&grid_view);
     let grid_scroll = gtk::ScrolledWindow::new();
     grid_scroll.set_policy(gtk::PolicyType::Automatic, gtk::PolicyType::Automatic);
     grid_scroll.set_child(Some(&grid_view));
@@ -624,6 +634,10 @@ fn build_ui(application: &adw::Application) {
     add_state_action(&window, "settings", &state, |state| state.show_settings());
     add_state_action(&window, "about", &state, |state| state.show_about());
     add_state_action(&window, "open", &state, |state| state.open_selected());
+    add_state_action(&window, "open-console", &state, |state| {
+        state.open_in_console()
+    });
+    add_state_action(&window, "select-all", &state, |state| state.select_all());
     add_state_action(&window, "move-to", &state, |state| {
         state.choose_transfer_destination(true)
     });
@@ -649,6 +663,8 @@ fn build_ui(application: &adw::Application) {
     application.set_accels_for_action("win.trash", &["Delete"]);
     application.set_accels_for_action("win.delete-permanently", &["<Shift>Delete"]);
     application.set_accels_for_action("win.copy-path", &["<Control><Shift>c"]);
+    application.set_accels_for_action("win.open-console", &["<Control><Alt>t"]);
+    application.set_accels_for_action("win.select-all", &["<Control>a"]);
     application.set_accels_for_action("win.settings", &["<Control>comma"]);
 
     let weak = Rc::downgrade(&state);
@@ -1317,6 +1333,10 @@ impl AppState {
             UndoEntry::NewFolder { path } => match std::fs::remove_dir(&path) {
                 Ok(()) => "Removed created folder".to_string(),
                 Err(error) => format!("Could not undo new folder: {error}"),
+            },
+            UndoEntry::NewFile { path } => match remove_path(&path) {
+                Ok(()) => "Removed created document".to_string(),
+                Err(error) => format!("Could not undo new document: {error}"),
             },
             UndoEntry::Compress { path } => match remove_path(&path) {
                 Ok(()) => "Removed created archive".to_string(),
@@ -2161,6 +2181,205 @@ impl AppState {
         }
     }
 
+    fn select_all(&self) {
+        self.file_selection.select_all();
+        self.status.set_text("Selected all items");
+    }
+
+    fn open_in_console(self: &Rc<Self>) {
+        let Some(folder) = self
+            .current_file
+            .borrow()
+            .as_ref()
+            .and_then(|file| file.path())
+        else {
+            self.status
+                .set_text("Open in Console is available for local folders only");
+            return;
+        };
+        for program in ["ptyxis", "gnome-terminal", "kgx", "konsole", "xterm"] {
+            let Some(executable) = find_in_path(program) else {
+                continue;
+            };
+            let mut command = std::process::Command::new(executable);
+            command.current_dir(&folder);
+            match program {
+                "ptyxis" => {
+                    command
+                        .arg("--new-window")
+                        .arg(format!("--working-directory={}", folder.display()));
+                }
+                "gnome-terminal" | "kgx" => {
+                    command.arg(format!("--working-directory={}", folder.display()));
+                }
+                "konsole" => {
+                    command.arg("--workdir").arg(&folder);
+                }
+                _ => {}
+            }
+            match command.spawn() {
+                Ok(_) => {
+                    self.status.set_text("Opened folder in console");
+                    return;
+                }
+                Err(error) => {
+                    self.status
+                        .set_text(&format!("Could not open console: {error}"));
+                    return;
+                }
+            }
+        }
+        self.status.set_text("No terminal application was found");
+    }
+
+    #[allow(deprecated)]
+    fn open_current_with(self: &Rc<Self>) {
+        let Some(file) = self.current_file.borrow().clone() else {
+            return;
+        };
+        let dialog = gtk::AppChooserDialog::new(Some(&self.window), gtk::DialogFlags::MODAL, &file);
+        dialog.set_heading("Open With");
+        dialog.set_title(Some("Open With"));
+        dialog.set_default_response(gtk::ResponseType::Accept);
+        let weak = Rc::downgrade(self);
+        let launch_file = file.clone();
+        dialog.connect_response(move |dialog, response| {
+            if response == gtk::ResponseType::Accept {
+                if let Some(app_info) = dialog.app_info() {
+                    let result =
+                        app_info.launch(&[launch_file.clone()], None::<&gio::AppLaunchContext>);
+                    if let Some(state) = weak.upgrade() {
+                        match result {
+                            Ok(()) => state.status.set_text("Opened with selected application"),
+                            Err(error) => state
+                                .status
+                                .set_text(&format!("Could not open with application: {error}")),
+                        }
+                    }
+                }
+            }
+            dialog.close();
+        });
+        dialog.present();
+    }
+
+    fn new_document(self: &Rc<Self>, kind: NewDocumentKind) {
+        let Some(folder) = self
+            .current_file
+            .borrow()
+            .as_ref()
+            .and_then(|file| file.path())
+        else {
+            self.status
+                .set_text("New documents are available for local folders only");
+            return;
+        };
+        let extension = match kind {
+            NewDocumentKind::Text => ".txt",
+            NewDocumentKind::Markdown => ".md",
+            NewDocumentKind::Odt => ".odt",
+        };
+        let path = unique_archive_path(&folder, "Untitled", extension);
+        let result = match kind {
+            NewDocumentKind::Text | NewDocumentKind::Markdown => std::fs::File::create(&path)
+                .map(|_| ())
+                .map_err(|error| error.to_string()),
+            NewDocumentKind::Odt => create_empty_odt(&path),
+        };
+        match result {
+            Ok(()) => {
+                self.push_undo(UndoEntry::NewFile { path: path.clone() });
+                self.pending_selection.replace(Some(path.clone()));
+                self.reload_current();
+                self.status.set_text(&format!(
+                    "Created {}",
+                    path.file_name()
+                        .map(|name| name.to_string_lossy().to_string())
+                        .unwrap_or_else(|| "document".to_string())
+                ));
+            }
+            Err(error) => {
+                self.status
+                    .set_text(&format!("Could not create document: {error}"));
+            }
+        }
+    }
+
+    fn show_empty_context_menu(self: &Rc<Self>, parent: &gtk::Widget, x: f64, y: f64) {
+        let popover = gtk::Popover::new();
+        popover.set_has_arrow(false);
+        let menu = gtk::Box::new(gtk::Orientation::Vertical, 0);
+        menu.set_margin_top(6);
+        menu.set_margin_bottom(6);
+        menu.set_margin_start(6);
+        menu.set_margin_end(6);
+        menu.set_size_request(240, -1);
+        let weak = Rc::downgrade(self);
+        menu.append(&context_menu_button(
+            "New Folder",
+            weak.clone(),
+            &popover,
+            |state| state.new_folder(),
+        ));
+        let new_document_label = gtk::Label::new(Some("New Document"));
+        new_document_label.set_xalign(0.0);
+        new_document_label.add_css_class("dim-label");
+        new_document_label.set_margin_top(6);
+        new_document_label.set_margin_bottom(2);
+        new_document_label.set_margin_start(10);
+        menu.append(&new_document_label);
+        menu.append(&context_menu_button(
+            "Text File (.txt)",
+            weak.clone(),
+            &popover,
+            |state| state.new_document(NewDocumentKind::Text),
+        ));
+        menu.append(&context_menu_button(
+            "Markdown File (.md)",
+            weak.clone(),
+            &popover,
+            |state| state.new_document(NewDocumentKind::Markdown),
+        ));
+        menu.append(&context_menu_button(
+            "ODT Document (.odt)",
+            weak.clone(),
+            &popover,
+            |state| state.new_document(NewDocumentKind::Odt),
+        ));
+        menu.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
+        menu.append(&context_menu_button(
+            "Open With…",
+            weak.clone(),
+            &popover,
+            |state| state.open_current_with(),
+        ));
+        menu.append(&context_menu_button(
+            "Open in Console",
+            weak.clone(),
+            &popover,
+            |state| state.open_in_console(),
+        ));
+        menu.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
+        let paste_button = context_menu_button("Paste", weak.clone(), &popover, |state| {
+            state.paste_clipboard()
+        });
+        paste_button.set_sensitive(self.file_clipboard.borrow().is_some());
+        menu.append(&paste_button);
+        menu.append(&context_menu_button(
+            "Select All",
+            weak,
+            &popover,
+            |state| state.select_all(),
+        ));
+        popover.set_child(Some(&menu));
+        popover.set_parent(parent);
+        popover.set_pointing_to(Some(&gtk::gdk::Rectangle::new(x as i32, y as i32, 1, 1)));
+        popover.connect_closed(|popover| {
+            popover.unparent();
+        });
+        popover.popup();
+    }
+
     fn show_file_context_menu(self: &Rc<Self>, parent: &gtk::Widget, x: f64, y: f64) {
         let popover = gtk::Popover::new();
         popover.set_has_arrow(false);
@@ -2943,6 +3162,79 @@ fn property_row(grid: &gtk::Grid, row: i32, key: &str, value: &str) {
     grid.attach(&value_label, 1, row, 1, 1);
 }
 
+fn create_empty_odt(path: &std::path::Path) -> Result<(), String> {
+    let timestamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|duration| duration.as_nanos())
+        .unwrap_or(0);
+    let directory =
+        std::env::temp_dir().join(format!("vela-odt-{}-{timestamp}", std::process::id()));
+    std::fs::create_dir_all(directory.join("META-INF"))
+        .map_err(|error| format!("Could not create ODT workspace: {error}"))?;
+    std::fs::write(
+        directory.join("mimetype"),
+        "application/vnd.oasis.opendocument.text",
+    )
+    .map_err(|error| format!("Could not write ODT mimetype: {error}"))?;
+    std::fs::write(
+        directory.join("META-INF/manifest.xml"),
+        r#"<?xml version="1.0" encoding="UTF-8"?>
+<manifest:manifest xmlns:manifest="urn:oasis:names:tc:opendocument:xmlns:manifest:1.0" manifest:version="1.3">
+  <manifest:file-entry manifest:full-path="/" manifest:media-type="application/vnd.oasis.opendocument.text"/>
+  <manifest:file-entry manifest:full-path="content.xml" manifest:media-type="text/xml"/>
+  <manifest:file-entry manifest:full-path="styles.xml" manifest:media-type="text/xml"/>
+</manifest:manifest>
+"#,
+    )
+    .map_err(|error| format!("Could not write ODT manifest: {error}"))?;
+    std::fs::write(
+        directory.join("content.xml"),
+        r#"<?xml version="1.0" encoding="UTF-8"?>
+<office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" office:version="1.3">
+  <office:body><office:text></office:text></office:body>
+</office:document-content>
+"#,
+    )
+    .map_err(|error| format!("Could not write ODT content: {error}"))?;
+    std::fs::write(
+        directory.join("styles.xml"),
+        r#"<?xml version="1.0" encoding="UTF-8"?>
+<office:document-styles xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" office:version="1.3"/>
+"#,
+    )
+    .map_err(|error| format!("Could not write ODT styles: {error}"))?;
+
+    let first = std::process::Command::new("zip")
+        .arg("-0")
+        .arg("-q")
+        .arg(path)
+        .arg("mimetype")
+        .current_dir(&directory)
+        .status()
+        .map_err(|error| format!("Could not run zip: {error}"))?;
+    let rest = if first.success() {
+        std::process::Command::new("zip")
+            .arg("-q")
+            .arg("-r")
+            .arg(path)
+            .arg("META-INF")
+            .arg("content.xml")
+            .arg("styles.xml")
+            .current_dir(&directory)
+            .status()
+            .map_err(|error| format!("Could not run zip: {error}"))?
+    } else {
+        first
+    };
+    let _ = std::fs::remove_dir_all(&directory);
+    if rest.success() {
+        Ok(())
+    } else {
+        let _ = std::fs::remove_file(path);
+        Err("zip could not create the ODT document".to_string())
+    }
+}
+
 fn unique_archive_path(directory: &std::path::Path, base: &str, extension: &str) -> PathBuf {
     let candidate = directory.join(format!("{base}{extension}"));
     if !candidate.exists() {
@@ -2981,6 +3273,27 @@ where
         popover.popdown();
     });
     button
+}
+
+fn attach_empty_space_context_menu<T>(view: &T)
+where
+    T: IsA<gtk::Widget> + Clone + 'static,
+{
+    let gesture = gtk::GestureClick::new();
+    gesture.set_button(gtk::gdk::BUTTON_SECONDARY);
+    let view_clone = view.clone();
+    gesture.connect_pressed(move |_, _, x, y| {
+        let Some(picked) = view_clone.pick(x, y, gtk::PickFlags::DEFAULT) else {
+            return;
+        };
+        if picked == view_clone.clone().upcast::<gtk::Widget>() {
+            let Some(state) = CURRENT_APP.with(|slot| slot.borrow().clone()) else {
+                return;
+            };
+            state.show_empty_context_menu(view_clone.upcast_ref::<gtk::Widget>(), x, y);
+        }
+    });
+    view.add_controller(gesture);
 }
 
 fn attach_file_context_menu(row: &gtk::Box, list_item: &gtk::ListItem) {
@@ -4262,6 +4575,25 @@ mod tests {
         std::fs::write(&first, "two").unwrap();
         let second = copy_destination(&root, &source);
         assert_eq!(second.file_name().unwrap(), "notes (copy 2).txt");
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn creates_a_minimal_odt_archive() {
+        let root = temp_fixture();
+        let path = root.join("Untitled.odt");
+        create_empty_odt(&path).unwrap();
+        assert!(path.metadata().unwrap().len() > 0);
+        let output = std::process::Command::new("unzip")
+            .arg("-l")
+            .arg(&path)
+            .output()
+            .unwrap();
+        assert!(output.status.success());
+        let listing = String::from_utf8_lossy(&output.stdout);
+        assert!(listing.contains("mimetype"));
+        assert!(listing.contains("content.xml"));
+        assert!(listing.contains("META-INF/manifest.xml"));
         std::fs::remove_dir_all(root).unwrap();
     }
 
