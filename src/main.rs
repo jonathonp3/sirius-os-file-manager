@@ -1845,7 +1845,7 @@ impl AppState {
         name_entry.set_placeholder_text(Some("Connection name (optional)"));
         let save_connection = gtk::CheckButton::with_label("Save connection to sidebar");
         let certificate_path: Rc<RefCell<Option<PathBuf>>> = Rc::new(RefCell::new(None));
-        let certificate_label = gtk::Label::new(Some("No certificate bundle selected"));
+        let certificate_label = gtk::Label::new(Some("No certificate or CA file selected"));
         certificate_label.set_xalign(0.0);
         certificate_label.set_ellipsize(gtk::pango::EllipsizeMode::Middle);
         certificate_label.set_hexpand(true);
@@ -1855,9 +1855,10 @@ impl AppState {
         certificate_box.append(&certificate_button);
         let certificate_password = gtk::Entry::new();
         certificate_password.set_visibility(false);
-        certificate_password.set_placeholder_text(Some("Password for the .p12/.pfx bundle"));
+        certificate_password
+            .set_placeholder_text(Some("Password for .p12/.pfx (not needed for CA files)"));
         let certificate_hint = gtk::Label::new(Some(
-            "Adds the bundle's CA certificate to the system trust store (requires authentication).",
+            "Adds the CA certificate to the system trust store (requires authentication).",
         ));
         certificate_hint.set_xalign(0.0);
         certificate_hint.set_wrap(true);
@@ -1883,7 +1884,7 @@ impl AppState {
         add_row(4, "Path", &path);
         add_row(5, "Name", &name_entry);
         grid.attach(&save_connection, 0, 6, 2, 1);
-        let certificate_row_label = gtk::Label::new(Some("Certificate bundle"));
+        let certificate_row_label = gtk::Label::new(Some("Certificate / CA file"));
         certificate_row_label.set_xalign(0.0);
         grid.attach(&certificate_row_label, 0, 7, 1, 1);
         grid.attach(&certificate_box, 1, 7, 1, 1);
@@ -1918,12 +1919,13 @@ impl AppState {
         let window_for_certificate = self.window.clone();
         certificate_button.connect_clicked(move |_| {
             let dialog = gtk::FileDialog::new();
-            dialog.set_title("Choose Nextcloud Certificate Bundle");
+            dialog.set_title("Choose Nextcloud Certificate or CA File");
             dialog.set_modal(true);
             let filter = gtk::FileFilter::new();
-            filter.set_name(Some("PKCS#12 certificate bundles"));
-            filter.add_suffix("p12");
-            filter.add_suffix("pfx");
+            filter.set_name(Some("Certificates and PKCS#12 bundles"));
+            for suffix in ["p12", "pfx", "crt", "cer", "pem"] {
+                filter.add_suffix(suffix);
+            }
             let filters = gio::ListStore::new::<gtk::FileFilter>();
             filters.append(&filter);
             dialog.set_filters(Some(&filters));
@@ -4994,24 +4996,38 @@ fn import_nextcloud_ca(bundle: &Path, password: &str, server: &str) -> Result<()
         std::fs::create_dir_all(&directory)
             .map_err(|error| format!("Could not create certificate workspace: {error}"))?;
         let ca_path = directory.join("nextcloud-ca.pem");
-        let output = std::process::Command::new("openssl")
-            .args([
-                "pkcs12",
-                "-in",
-                bundle.to_string_lossy().as_ref(),
-                "-passin",
-                "env:VELA_P12_PASSWORD",
-                "-cacerts",
-                "-nokeys",
-                "-out",
-                ca_path.to_string_lossy().as_ref(),
-            ])
-            .env("VELA_P12_PASSWORD", password)
-            .output()
-            .map_err(|error| format!("Could not run openssl: {error}"))?;
-        if !output.status.success() {
-            let message = String::from_utf8_lossy(&output.stderr).trim().to_string();
-            return Err(format!("Could not read certificate bundle: {message}"));
+        let extension = bundle
+            .extension()
+            .map(|extension| extension.to_string_lossy().to_ascii_lowercase())
+            .unwrap_or_default();
+        if extension == "p12" || extension == "pfx" {
+            let output = std::process::Command::new("openssl")
+                .args([
+                    "pkcs12",
+                    "-in",
+                    bundle.to_string_lossy().as_ref(),
+                    "-passin",
+                    "env:VELA_P12_PASSWORD",
+                    "-cacerts",
+                    "-nokeys",
+                    "-out",
+                    ca_path.to_string_lossy().as_ref(),
+                ])
+                .env("VELA_P12_PASSWORD", password)
+                .output()
+                .map_err(|error| format!("Could not run openssl: {error}"))?;
+            if !output.status.success() {
+                let message = String::from_utf8_lossy(&output.stderr).trim().to_string();
+                return Err(format!("Could not read certificate bundle: {message}"));
+            }
+        } else {
+            let ca = std::fs::read_to_string(bundle)
+                .map_err(|error| format!("Could not read CA certificate: {error}"))?;
+            if !ca.contains("BEGIN CERTIFICATE") {
+                return Err("The file does not contain a PEM CA certificate".to_string());
+            }
+            std::fs::write(&ca_path, ca)
+                .map_err(|error| format!("Could not prepare CA certificate: {error}"))?;
         }
         let ca = std::fs::read_to_string(&ca_path)
             .map_err(|error| format!("Could not read extracted CA: {error}"))?;
