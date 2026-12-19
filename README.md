@@ -25,6 +25,7 @@ Early development. The initial 0.1 foundation currently provides:
 - File-content or file-name search mode with file-type/date filters, preset/custom location scope, and size limit
 - Clickable search results with file name, folder path, file type, and highlighted excerpts
 - Search result controls for Open Containing Folder (selects the file) and explicit Cancel
+- Basic local file labels (Labels… in the options menu) and label-filtered search
 - Open in Sagitta for text results, jumping to the matching line and search term
   (Sagitta 0.1.7 or newer)
 - Text/Markdown/HTML plus PDF, ODT, DOCX, XLSX, and legacy DOC extraction

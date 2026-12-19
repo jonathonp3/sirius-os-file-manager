@@ -20,6 +20,9 @@ const FILE_ATTRIBUTES: &str = "standard::name,standard::display-name,standard::t
 mod search;
 use search::{FileTypeFilter, SearchEvent, SearchHit, SearchOptions};
 
+mod labels;
+use labels::{Labels, parse_label_text};
+
 thread_local! {
     static CURRENT_APP: RefCell<Option<Rc<AppState>>> = const { RefCell::new(None) };
 }
@@ -72,8 +75,10 @@ struct AppState {
     search_size: gtk::DropDown,
     search_scope: gtk::DropDown,
     search_custom_root: RefCell<Option<PathBuf>>,
+    search_label: gtk::Entry,
     search_query: RefCell<Option<String>>,
     search_options: RefCell<Option<SearchOptions>>,
+    labels: RefCell<Labels>,
     search_rx: RefCell<Option<Receiver<SearchEvent>>>,
     search_cancel: RefCell<Option<Arc<AtomicBool>>>,
 }
@@ -126,6 +131,9 @@ fn build_ui(application: &adw::Application) {
     options_box.set_margin_end(10);
     options_box.append(&hidden_toggle);
     options_box.append(&folders_toggle);
+    let labels_button = gtk::Button::with_label("Labels…");
+    labels_button.set_tooltip_text(Some("Edit labels for the selected item"));
+    options_box.append(&labels_button);
     let options_popover = gtk::Popover::new();
     options_popover.set_child(Some(&options_box));
     let options_button = gtk::MenuButton::new();
@@ -258,6 +266,10 @@ fn build_ui(application: &adw::Application) {
     ]);
     search_size.set_selected(1);
     search_size.set_tooltip_text(Some("Maximum file size for content search"));
+    let search_label = gtk::Entry::new();
+    search_label.set_placeholder_text(Some("Label"));
+    search_label.set_width_chars(10);
+    search_label.set_tooltip_text(Some("Only include files with this label"));
     let search_filters = gtk::Box::new(gtk::Orientation::Horizontal, 6);
     search_filters.set_margin_top(6);
     search_filters.set_margin_start(8);
@@ -267,6 +279,7 @@ fn build_ui(application: &adw::Application) {
     search_filters.append(&search_type);
     search_filters.append(&search_date);
     search_filters.append(&search_size);
+    search_filters.append(&search_label);
     let search_actions = gtk::Box::new(gtk::Orientation::Horizontal, 6);
     search_actions.set_margin_bottom(6);
     search_actions.set_margin_start(8);
@@ -344,12 +357,20 @@ fn build_ui(application: &adw::Application) {
         search_size,
         search_scope,
         search_custom_root: RefCell::new(None),
+        search_label: search_label.clone(),
         search_query: RefCell::new(None),
         search_options: RefCell::new(None),
+        labels: RefCell::new(Labels::load()),
         search_rx: RefCell::new(None),
         search_cancel: RefCell::new(None),
     });
 
+    let weak = Rc::downgrade(&state);
+    labels_button.connect_clicked(move |_| {
+        if let Some(state) = weak.upgrade() {
+            state.edit_labels_for_selection();
+        }
+    });
     let weak = Rc::downgrade(&state);
     back_button.connect_clicked(move |_| {
         if let Some(state) = weak.upgrade() {
@@ -561,6 +582,12 @@ impl AppState {
             file_type: file_type_from_index(self.search_type.selected()),
             modified_within_secs: date_limit_from_index(self.search_date.selected()),
             max_file_size: max_file_size_from_index(self.search_size.selected()),
+            required_label: {
+                let label = self.search_label.text();
+                let label = label.trim();
+                (!label.is_empty()).then(|| label.to_string())
+            },
+            file_labels: self.labels.borrow().search_map(),
             ..SearchOptions::default()
         }
     }
@@ -878,6 +905,55 @@ impl AppState {
                 self.status.set_text(&text);
             }
         }
+    }
+
+    fn selected_file_entry(&self) -> Option<FileEntry> {
+        let item = self.file_selection.selected_item()?;
+        let object = item.downcast::<BoxedAnyObject>().ok()?;
+        let entry = object.borrow::<FileEntry>().clone();
+        Some(entry)
+    }
+
+    fn edit_labels_for_selection(self: &Rc<Self>) {
+        let Some(selected) = self.selected_file_entry() else {
+            self.status.set_text("Select a file to edit its labels");
+            return;
+        };
+        let Some(path) = selected.file.path() else {
+            self.status
+                .set_text("Labels are available for local files only");
+            return;
+        };
+        let current = self.labels.borrow().labels_for(&path);
+        let dialog = adw::MessageDialog::new(
+            Some(&self.window),
+            Some("Labels"),
+            Some(&format!("Comma-separated labels for {}", selected.name)),
+        );
+        let label_entry = gtk::Entry::new();
+        label_entry.set_placeholder_text(Some("work, urgent"));
+        label_entry.set_text(&current.join(", "));
+        label_entry.set_activates_default(true);
+        dialog.set_extra_child(Some(&label_entry));
+        dialog.add_response("cancel", "Cancel");
+        dialog.add_response("save", "Save");
+        dialog.set_default_response(Some("save"));
+        dialog.set_close_response("cancel");
+        let weak = Rc::downgrade(self);
+        let path_for_save = path.clone();
+        dialog.connect_response(None, move |dialog: &adw::MessageDialog, response| {
+            if response == "save" {
+                let labels = parse_label_text(&label_entry.text());
+                if let Some(state) = weak.upgrade() {
+                    match state.labels.borrow_mut().set_labels(&path_for_save, labels) {
+                        Ok(()) => state.status.set_text("Labels updated"),
+                        Err(error) => state.status.set_text(&error),
+                    }
+                }
+            }
+            dialog.close();
+        });
+        dialog.present();
     }
 
     fn open_entry(self: &Rc<Self>, entry: FileEntry) {

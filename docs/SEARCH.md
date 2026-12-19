@@ -16,6 +16,7 @@ The search implementation currently provides:
 - File-name search mode for the same recursive scope
 - Case-sensitive, whole-word/partial, and regular-expression toggles
 - File-type, modified-date, and maximum-file-size filters
+- Label filter backed by Vela's local label store
 - Text, Markdown, HTML, PDF, ODT, DOCX, XLSX, and legacy DOC extraction
 - Streamed result rows with file name, folder path, file type, and highlighted
   match excerpt
@@ -27,8 +28,8 @@ The search implementation currently provides:
   hidden-file handling, and byte-safe highlighting
 - Search helper failures are reported as status warnings
 
-Not yet implemented: label filters, jump-to-match in non-Sagitta viewers, and
-the optional search index.
+Not yet implemented: tag management beyond the basic local labels, jump-to-match
+in non-Sagitta viewers, and the optional search index.
 
 ## DocSearchPro as a reference
 

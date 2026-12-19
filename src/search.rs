@@ -1,4 +1,4 @@
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -36,6 +36,8 @@ pub struct SearchOptions {
     pub filenames_only: bool,
     pub file_type: FileTypeFilter,
     pub modified_within_secs: Option<u64>,
+    pub required_label: Option<String>,
+    pub file_labels: BTreeMap<PathBuf, Vec<String>>,
 }
 
 impl Default for SearchOptions {
@@ -49,6 +51,8 @@ impl Default for SearchOptions {
             filenames_only: false,
             file_type: FileTypeFilter::All,
             modified_within_secs: None,
+            required_label: None,
+            file_labels: BTreeMap::new(),
         }
     }
 }
@@ -142,6 +146,16 @@ fn run_search(
             let _ = sender.send(SearchEvent::Progress { scanned, hits });
         }
         let path = entry.path();
+        if let Some(required) = options.required_label.as_deref() {
+            let labelled = options.file_labels.get(path).is_some_and(|labels| {
+                labels
+                    .iter()
+                    .any(|label| label.eq_ignore_ascii_case(required))
+            });
+            if !labelled {
+                continue;
+            }
+        }
         if !matches_type_filter(path, options.file_type) {
             continue;
         }
@@ -659,6 +673,46 @@ mod tests {
                 .into_iter()
                 .any(|event| matches!(event, SearchEvent::Hit(_)))
         );
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn required_label_filters_search_results() {
+        let root = temp_fixture();
+        let labelled = root.join("labelled.txt");
+        let unlabelled = root.join("unlabelled.txt");
+        fs::write(&labelled, "needle here\n").unwrap();
+        fs::write(&unlabelled, "needle here too\n").unwrap();
+        let mut options = SearchOptions {
+            whole_word: false,
+            required_label: Some("work".to_string()),
+            ..SearchOptions::default()
+        };
+        options
+            .file_labels
+            .insert(labelled.clone(), vec!["work".to_string()]);
+        let pattern = build_pattern("needle", &options);
+        let regex = RegexBuilder::new(&pattern)
+            .case_insensitive(!options.case_sensitive)
+            .build()
+            .unwrap();
+        let (sender, receiver) = std::sync::mpsc::channel();
+        run_search(
+            &root,
+            &regex,
+            options,
+            Arc::new(AtomicBool::new(false)),
+            sender,
+        );
+        let hits: Vec<SearchHit> = receiver
+            .into_iter()
+            .filter_map(|event| match event {
+                SearchEvent::Hit(hit) => Some(hit),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0].path, labelled);
         fs::remove_dir_all(root).unwrap();
     }
 }

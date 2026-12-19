@@ -128,10 +128,10 @@ requirements.
 - [x] Open Containing Folder from a selected result and select the matching file
 - [x] Jump to the match in Sagitta for text-compatible results
 - [x] Built-in search engine; no shelling out to `find`/`grep` per query
-- [ ] User-defined file labels/tags
+- [x] Basic user-defined labels from the selected file and label search filtering
 - [x] Filter by file type and modified date
 - [x] Scope selector for current folder, common XDG locations, and a custom folder
-- [ ] Label filter
+- [x] Label filter
 - [x] Search progress and cancellation
 - [ ] Local-only indexing by default; remote content search explicitly opt-in
 

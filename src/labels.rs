@@ -1,0 +1,95 @@
+use std::collections::{BTreeMap, BTreeSet};
+use std::fs;
+use std::path::{Path, PathBuf};
+
+use serde::{Deserialize, Serialize};
+
+#[derive(Default, Serialize, Deserialize)]
+struct StoredLabels {
+    files: BTreeMap<String, Vec<String>>,
+}
+
+pub struct Labels {
+    path: PathBuf,
+    files: BTreeMap<String, Vec<String>>,
+}
+
+impl Labels {
+    pub fn load() -> Self {
+        let path = glib::user_data_dir().join("vela").join("labels.json");
+        let files = fs::read_to_string(&path)
+            .ok()
+            .and_then(|text| serde_json::from_str::<StoredLabels>(&text).ok())
+            .map(|stored| stored.files)
+            .unwrap_or_default();
+        Self { path, files }
+    }
+
+    pub fn labels_for(&self, path: &Path) -> Vec<String> {
+        let key = path.to_string_lossy();
+        self.files.get(key.as_ref()).cloned().unwrap_or_default()
+    }
+
+    pub fn set_labels(&mut self, path: &Path, labels: Vec<String>) -> Result<(), String> {
+        let key = path.to_string_lossy().to_string();
+        let labels = normalize_labels(labels);
+        if labels.is_empty() {
+            self.files.remove(&key);
+        } else {
+            self.files.insert(key, labels);
+        }
+        self.save()
+    }
+
+    pub fn search_map(&self) -> BTreeMap<PathBuf, Vec<String>> {
+        self.files
+            .iter()
+            .map(|(path, labels)| (PathBuf::from(path), labels.clone()))
+            .collect()
+    }
+
+    fn save(&self) -> Result<(), String> {
+        if let Some(parent) = self.path.parent() {
+            fs::create_dir_all(parent)
+                .map_err(|error| format!("Could not create label storage: {error}"))?;
+        }
+        let stored = StoredLabels {
+            files: self.files.clone(),
+        };
+        let text = serde_json::to_string_pretty(&stored)
+            .map_err(|error| format!("Could not serialize labels: {error}"))?;
+        fs::write(&self.path, text).map_err(|error| format!("Could not save labels: {error}"))
+    }
+}
+
+pub fn parse_label_text(text: &str) -> Vec<String> {
+    normalize_labels(
+        text.split(',')
+            .map(|label| label.trim().to_string())
+            .collect(),
+    )
+}
+
+fn normalize_labels(labels: Vec<String>) -> Vec<String> {
+    let mut normalized = BTreeSet::new();
+    for label in labels {
+        let label = label.trim();
+        if !label.is_empty() {
+            normalized.insert(label.to_string());
+        }
+    }
+    normalized.into_iter().collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_and_normalizes_labels() {
+        assert_eq!(
+            parse_label_text(" work, urgent, work , ,"),
+            vec!["urgent".to_string(), "work".to_string()]
+        );
+    }
+}
