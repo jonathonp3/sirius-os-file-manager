@@ -49,7 +49,10 @@ struct AppState {
     up_button: gtk::Button,
     places: RefCell<Vec<Place>>,
     store: gio::ListStore,
+    file_selection: gtk::SingleSelection,
+    file_list_view: gtk::ListView,
     current_file: RefCell<Option<gio::File>>,
+    pending_selection: RefCell<Option<PathBuf>>,
     history: RefCell<Vec<String>>,
     history_index: Cell<usize>,
     show_hidden: Cell<bool>,
@@ -66,6 +69,8 @@ struct AppState {
     search_mode: gtk::DropDown,
     search_type: gtk::DropDown,
     search_date: gtk::DropDown,
+    search_size: gtk::DropDown,
+    search_scope: gtk::DropDown,
     search_query: RefCell<Option<String>>,
     search_options: RefCell<Option<SearchOptions>>,
     search_rx: RefCell<Option<Receiver<SearchEvent>>>,
@@ -182,7 +187,7 @@ fn build_ui(application: &adw::Application) {
     let selection = gtk::SingleSelection::new(Some(store.clone()));
     selection.set_autoselect(false);
     selection.set_can_unselect(true);
-    let list_view = gtk::ListView::new(Some(selection), Some(file_list_factory()));
+    let list_view = gtk::ListView::new(Some(selection.clone()), Some(file_list_factory()));
     list_view.set_single_click_activate(false);
     list_view.set_show_separators(true);
     list_view.set_vexpand(true);
@@ -219,6 +224,14 @@ fn build_ui(application: &adw::Application) {
     search_open_sagitta_button.set_sensitive(false);
     let search_cancel_button = gtk::Button::with_label("Cancel");
     search_cancel_button.set_sensitive(false);
+    let search_scope = gtk::DropDown::from_strings(&[
+        "Current folder",
+        "Home",
+        "Desktop",
+        "Documents",
+        "Downloads",
+    ]);
+    search_scope.set_tooltip_text(Some("Search location"));
     let search_mode = gtk::DropDown::from_strings(&["Contents", "File names"]);
     search_mode.set_tooltip_text(Some("Search file contents or file names"));
     let search_type = gtk::DropDown::from_strings(&[
@@ -234,13 +247,24 @@ fn build_ui(application: &adw::Application) {
     let search_date =
         gtk::DropDown::from_strings(&["Any time", "Last 24 hours", "Last 7 days", "Last 30 days"]);
     search_date.set_tooltip_text(Some("Modified date filter"));
+    let search_size = gtk::DropDown::from_strings(&[
+        "Up to 1 MB",
+        "Up to 8 MB",
+        "Up to 32 MB",
+        "Up to 128 MB",
+        "No size limit",
+    ]);
+    search_size.set_selected(1);
+    search_size.set_tooltip_text(Some("Maximum file size for content search"));
     let search_filters = gtk::Box::new(gtk::Orientation::Horizontal, 6);
     search_filters.set_margin_top(6);
     search_filters.set_margin_start(8);
     search_filters.set_margin_end(8);
+    search_filters.append(&search_scope);
     search_filters.append(&search_mode);
     search_filters.append(&search_type);
     search_filters.append(&search_date);
+    search_filters.append(&search_size);
     let search_actions = gtk::Box::new(gtk::Orientation::Horizontal, 6);
     search_actions.set_margin_bottom(6);
     search_actions.set_margin_start(8);
@@ -295,7 +319,10 @@ fn build_ui(application: &adw::Application) {
         up_button: up_button.clone(),
         places: RefCell::new(places),
         store,
+        file_selection: selection.clone(),
+        file_list_view: list_view.clone(),
         current_file: RefCell::new(None),
+        pending_selection: RefCell::new(None),
         history: RefCell::new(Vec::new()),
         history_index: Cell::new(0),
         show_hidden: Cell::new(false),
@@ -312,6 +339,8 @@ fn build_ui(application: &adw::Application) {
         search_mode,
         search_type,
         search_date,
+        search_size,
+        search_scope,
         search_query: RefCell::new(None),
         search_options: RefCell::new(None),
         search_rx: RefCell::new(None),
@@ -450,13 +479,16 @@ fn build_ui(application: &adw::Application) {
             if let Some(state) = weak.upgrade() {
                 if let Some(item) = selection_for_open.selected_item() {
                     if let Some(hit) = item.downcast::<BoxedAnyObject>().ok() {
-                        let parent = hit
-                            .borrow::<SearchHit>()
-                            .path
-                            .parent()
-                            .map(|path| path.to_path_buf());
+                        let (parent, path) = {
+                            let hit = hit.borrow::<SearchHit>();
+                            (
+                                hit.path.parent().map(|path| path.to_path_buf()),
+                                hit.path.clone(),
+                            )
+                        };
                         if let Some(parent) = parent {
                             state.navigate_to(gio::File::for_path(parent), true);
+                            state.pending_selection.replace(Some(path));
                         }
                     }
                 }
@@ -517,7 +549,27 @@ impl AppState {
             filenames_only: self.search_mode.selected() == 1,
             file_type: file_type_from_index(self.search_type.selected()),
             modified_within_secs: date_limit_from_index(self.search_date.selected()),
+            max_file_size: max_file_size_from_index(self.search_size.selected()),
             ..SearchOptions::default()
+        }
+    }
+
+    fn search_root(&self) -> Option<PathBuf> {
+        match self.search_scope.selected() {
+            0 => self
+                .current_file
+                .borrow()
+                .as_ref()
+                .and_then(|file| file.path()),
+            1 => Some(glib::home_dir()),
+            2 => glib::user_special_dir(glib::UserDirectory::Desktop).filter(|path| path.is_dir()),
+            3 => {
+                glib::user_special_dir(glib::UserDirectory::Documents).filter(|path| path.is_dir())
+            }
+            4 => {
+                glib::user_special_dir(glib::UserDirectory::Downloads).filter(|path| path.is_dir())
+            }
+            _ => None,
         }
     }
 
@@ -531,6 +583,7 @@ impl AppState {
 
     fn navigate_to(self: &Rc<Self>, file: gio::File, record: bool) {
         self.cancel_search();
+        self.pending_selection.borrow_mut().take();
         if !self.search_entry.text().is_empty() {
             self.search_entry.set_text("");
         }
@@ -659,6 +712,27 @@ impl AppState {
                     state
                         .status
                         .set_text(&format!("{} items", state.store.n_items()));
+                    if let Some(path) = state.pending_selection.borrow_mut().take() {
+                        for index in 0..state.store.n_items() {
+                            let Some(object) = state.store.item(index) else {
+                                continue;
+                            };
+                            let Some(object) = object.downcast::<BoxedAnyObject>().ok() else {
+                                continue;
+                            };
+                            if object.borrow::<FileEntry>().file.path().as_deref()
+                                == Some(path.as_path())
+                            {
+                                state.file_selection.set_selected(index);
+                                state.file_list_view.scroll_to(
+                                    index,
+                                    gtk::ListScrollFlags::FOCUS | gtk::ListScrollFlags::SELECT,
+                                    None,
+                                );
+                                break;
+                            }
+                        }
+                    }
                 }
                 Err(error) => {
                     state.store.remove_all();
@@ -676,14 +750,9 @@ impl AppState {
             self.show_file_view();
             return;
         }
-        let Some(root) = self
-            .current_file
-            .borrow()
-            .as_ref()
-            .and_then(|file| file.path())
-        else {
+        let Some(root) = self.search_root() else {
             self.status
-                .set_text("Content search is available for local folders only");
+                .set_text("The selected search location is not available");
             return;
         };
         self.cancel_search();
@@ -1131,6 +1200,17 @@ fn date_limit_from_index(index: u32) -> Option<u64> {
         2 => Some(7 * 24 * 60 * 60),
         3 => Some(30 * 24 * 60 * 60),
         _ => None,
+    }
+}
+
+fn max_file_size_from_index(index: u32) -> u64 {
+    match index {
+        0 => 1024 * 1024,
+        1 => 8 * 1024 * 1024,
+        2 => 32 * 1024 * 1024,
+        3 => 128 * 1024 * 1024,
+        4 => u64::MAX,
+        _ => 8 * 1024 * 1024,
     }
 }
 

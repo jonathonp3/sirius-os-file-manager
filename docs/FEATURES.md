@@ -58,6 +58,8 @@ foundation.
 - [x] Filename search in the current location with file-type and modified-date filters
 - [x] Content search with case-sensitive, whole-word/partial, and regex options
 - [x] Search progress and cancellation for long scans
+- [x] Configurable maximum file size for content search
+- [x] Search scope selector: current folder, Home, Desktop, Documents, Downloads
 
 ### Devices and mounts
 
@@ -122,12 +124,13 @@ requirements.
 - [x] Search inside office documents: `.docx`, `.odt`, `.xlsx`
 - [x] Result rows with filename, folder path, file type, and highlighted excerpt
 - [x] Open results in the default application
-- [x] Open Containing Folder from a selected result
+- [x] Open Containing Folder from a selected result and select the matching file
 - [x] Jump to the match in Sagitta for text-compatible results
 - [x] Built-in search engine; no shelling out to `find`/`grep` per query
 - [ ] User-defined file labels/tags
 - [x] Filter by file type and modified date
-- [ ] Filter by location and label
+- [x] Scope selector for current folder and common XDG locations
+- [ ] Label filter
 - [x] Search progress and cancellation
 - [ ] Local-only indexing by default; remote content search explicitly opt-in
 

@@ -10,25 +10,25 @@ optional regular expressions.
 
 ## Current implementation
 
-The first search increment is implemented:
+The search implementation currently provides:
 
-- Recursive content search rooted at the current local folder
+- Recursive content search in the current folder or Home/Desktop/Documents/Downloads
 - File-name search mode for the same recursive scope
 - Case-sensitive, whole-word/partial, and regular-expression toggles
-- File-type and modified-date filters
+- File-type, modified-date, and maximum-file-size filters
 - Text, Markdown, HTML, PDF, ODT, DOCX, XLSX, and legacy DOC extraction
 - Streamed result rows with file name, folder path, file type, and highlighted
   match excerpt
 - Double-click opens a result in the default application
-- Open Containing Folder and explicit Cancel controls on the search page
+- Open Containing Folder (selects the file) and explicit Cancel controls
 - Open in Sagitta for text-compatible results, passing file, line, query, and
   case/regex options to Sagitta 0.1.7+
 - Background worker with progress, cancellation, size limits, binary skipping,
   hidden-file handling, and byte-safe highlighting
 - Search helper failures are reported as status warnings
 
-Not yet implemented: arbitrary location scopes, label filters, jump-to-match in
-non-Sagitta viewers, configurable size limits, and the optional search index.
+Not yet implemented: custom location picker, label filters, jump-to-match in
+non-Sagitta viewers, and the optional search index.
 
 ## DocSearchPro as a reference
 

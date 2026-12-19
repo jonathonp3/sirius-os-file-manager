@@ -22,9 +22,9 @@ Early development. The initial 0.1 foundation currently provides:
 - Double-click opens folders in Vela and files in the default application
 - Home, common XDG folders, and Trash sidebar shortcuts
 - Built-in recursive content search with case, whole-word/partial, and regex toggles
-- File-content or file-name search mode with file-type and modified-date filters
+- File-content or file-name search mode with file-type/date filters, location scope, and size limit
 - Clickable search results with file name, folder path, file type, and highlighted excerpts
-- Search result controls for Open Containing Folder and explicit Cancel
+- Search result controls for Open Containing Folder (selects the file) and explicit Cancel
 - Open in Sagitta for text results, jumping to the matching line and search term
   (Sagitta 0.1.7 or newer)
 - Text/Markdown/HTML plus PDF, ODT, DOCX, XLSX, and legacy DOC extraction
