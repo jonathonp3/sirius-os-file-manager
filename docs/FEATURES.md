@@ -29,8 +29,10 @@ foundation.
 - [ ] Folder item counts shown asynchronously in list/status where available
 - [x] Short timestamp format: Today/Yesterday with time, recent weekday, or date
 - [x] Show/hide hidden files
-- [ ] Sidebar: Home, Desktop, Documents, Downloads, Music, Pictures, Videos, Recent, Trash
-- [ ] Sidebar: bookmarks, mounted drives, removable media, Other Locations, Network
+- [x] Sidebar: Home, Desktop, Documents, Downloads, Music, Pictures, Videos, and Trash
+- [ ] Sidebar: Recent
+- [x] Sidebar: Other Locations and Network
+- [ ] Sidebar: bookmarks, mounted drives, and removable media
 - [ ] Per-folder view preferences
 
 ### File actions
@@ -85,16 +87,18 @@ foundation.
 
 ## Network locations and Nautilus parity
 
-- [ ] Other Locations view
-- [ ] Network view with discovered servers and shares
-- [ ] Connect to Server for SFTP, SMB/CIFS, FTP, WebDAV/WebDAVS, and NFS
+- [x] Other Locations view
+- [x] Network view with discovered servers and shares
+- [x] Connect to Server for SFTP, SMB/CIFS, FTP, WebDAV/WebDAVS, and NFS
 - [ ] Saved connections and remote bookmarks
-- [ ] Mount, unmount, and reconnect behavior
-- [ ] Credential prompts, anonymous/domain/user options, and secret-service storage
+- [x] Automatic mount on connect
+- [ ] Explicit unmount and reconnect behavior
+- [x] Native credential prompts through GtkMountOperation
+- [ ] Anonymous/domain/user options and explicit secret-service storage controls
 - [ ] Remote indicators, offline state, timeout, and retry messages
 - [ ] Remote copy/move/delete with progress and cancellation
 - [ ] MTP/camera/iPhone devices as sidebar locations
-- [ ] URI schemes handled through GIO/GVfs, not custom protocol stacks
+- [x] URI schemes handled through GIO/GVfs, not custom protocol stacks
 
 See [NETWORKING.md](NETWORKING.md) for the protocol matrix and implementation
 requirements.

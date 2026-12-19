@@ -219,6 +219,7 @@ fn build_ui(application: &adw::Application) {
     file_menu.append(Some("Move to Trash"), Some("win.trash"));
     file_menu.append(Some("Delete Permanently"), Some("win.delete-permanently"));
     file_menu.append(Some("Copy Path"), Some("win.copy-path"));
+    file_menu.append(Some("Connect to Server…"), Some("win.connect-server"));
     let file_menu_button = gtk::MenuButton::new();
     file_menu_button.set_icon_name("open-menu-symbolic");
     file_menu_button.set_tooltip_text(Some("File actions"));
@@ -560,6 +561,9 @@ fn build_ui(application: &adw::Application) {
     });
     add_state_action(&window, "copy-path", &state, |state| {
         state.copy_selected_paths()
+    });
+    add_state_action(&window, "connect-server", &state, |state| {
+        state.connect_to_server_dialog()
     });
     application.set_accels_for_action("win.new-tab", &["<Control>t"]);
     application.set_accels_for_action("win.close-tab", &["<Control>w"]);
@@ -1074,7 +1078,11 @@ impl AppState {
             self.status.set_text("Enter a path or URI");
             return;
         };
-        self.navigate_to(file, true);
+        if needs_network_mount(&file.uri()) {
+            self.connect_to_location(&file.uri());
+        } else {
+            self.navigate_to(file, true);
+        }
     }
 
     fn navigate_to(self: &Rc<Self>, file: gio::File, record: bool) {
@@ -1132,6 +1140,89 @@ impl AppState {
         }
     }
 
+    fn connect_to_server_dialog(self: &Rc<Self>) {
+        let dialog = adw::MessageDialog::new(
+            Some(&self.window),
+            Some("Connect to Server"),
+            Some("Enter a host or full URI. The connection is mounted with GVfs."),
+        );
+        let scheme = gtk::DropDown::from_strings(&[
+            "SFTP",
+            "SMB/CIFS",
+            "FTP",
+            "WebDAV",
+            "WebDAV (TLS)",
+            "NFS",
+        ]);
+        let address = gtk::Entry::new();
+        address.set_placeholder_text(Some("user@host or sftp://user@host/path"));
+        address.set_activates_default(true);
+        let box_ = gtk::Box::new(gtk::Orientation::Vertical, 6);
+        box_.append(&scheme);
+        box_.append(&address);
+        dialog.set_extra_child(Some(&box_));
+        dialog.add_response("cancel", "Cancel");
+        dialog.add_response("connect", "Connect");
+        dialog.set_default_response(Some("connect"));
+        dialog.set_close_response("cancel");
+        let weak = Rc::downgrade(self);
+        dialog.connect_response(None, move |dialog: &adw::MessageDialog, response| {
+            if response == "connect" {
+                if let Some(state) = weak.upgrade() {
+                    let address = address.text().trim().to_string();
+                    if address.is_empty() {
+                        state.status.set_text("Enter a server or URI");
+                    } else {
+                        let uri = if address.contains("://") {
+                            address
+                        } else {
+                            let scheme = match scheme.selected() {
+                                0 => "sftp",
+                                1 => "smb",
+                                2 => "ftp",
+                                3 => "dav",
+                                4 => "davs",
+                                5 => "nfs",
+                                _ => "sftp",
+                            };
+                            format!("{scheme}://{address}")
+                        };
+                        state.connect_to_location(&uri);
+                    }
+                }
+            }
+            dialog.close();
+        });
+        dialog.present();
+    }
+
+    fn connect_to_location(self: &Rc<Self>, uri: &str) {
+        let file = gio::File::for_uri(uri);
+        if !needs_network_mount(uri) {
+            self.navigate_to(file, true);
+            return;
+        }
+        self.status.set_text(&format!("Connecting to {uri}…"));
+        let operation = gtk::MountOperation::new(Some(&self.window));
+        let weak = Rc::downgrade(self);
+        glib::spawn_future_local(async move {
+            let result = file
+                .mount_enclosing_volume_future(gio::MountMountFlags::NONE, Some(&operation))
+                .await;
+            let Some(state) = weak.upgrade() else {
+                return;
+            };
+            match result {
+                Ok(()) => state.navigate_to(file, true),
+                Err(error) => {
+                    state
+                        .status
+                        .set_text(&format!("Could not connect to server: {error}"));
+                }
+            }
+        });
+    }
+
     fn update_location(self: &Rc<Self>, file: &gio::File) {
         let uri = file.uri().to_string();
         let display = file
@@ -1140,12 +1231,15 @@ impl AppState {
             .unwrap_or(uri);
         self.location_entry.set_text(&display);
         let home = glib::home_dir();
-        let title = if file.path().as_deref() == Some(home.as_path()) {
-            "Home".to_string()
-        } else {
-            file.basename()
+        let title = match file.uri().as_str() {
+            "computer:///" => "Other Locations".to_string(),
+            "network:///" => "Network".to_string(),
+            "trash:///" => "Trash".to_string(),
+            _ if file.path().as_deref() == Some(home.as_path()) => "Home".to_string(),
+            _ => file
+                .basename()
                 .map(|name| name.to_string_lossy().to_string())
-                .unwrap_or_else(|| "File System".to_string())
+                .unwrap_or_else(|| "File System".to_string()),
         };
         self.header_title.set_text(&title);
         self.window.set_title(Some(&format!("{title} — Vela")));
@@ -2324,6 +2418,14 @@ fn format_time(value: Option<glib::DateTime>) -> String {
         .unwrap_or_default()
 }
 
+fn needs_network_mount(uri: &str) -> bool {
+    let scheme = uri.split("://").next().unwrap_or_default();
+    matches!(
+        scheme,
+        "sftp" | "smb" | "ftp" | "dav" | "davs" | "nfs" | "afp" | "mtp" | "gphoto2" | "afc"
+    )
+}
+
 fn build_places() -> Vec<Place> {
     let mut places = vec![Place {
         label: "Home",
@@ -2368,6 +2470,16 @@ fn build_places() -> Vec<Place> {
             }
         }
     }
+    places.push(Place {
+        label: "Other Locations",
+        icon: "computer-symbolic",
+        file: gio::File::for_uri("computer:///"),
+    });
+    places.push(Place {
+        label: "Network",
+        icon: "network-workgroup-symbolic",
+        file: gio::File::for_uri("network:///"),
+    });
     places.push(Place {
         label: "Trash",
         icon: "user-trash-symbolic",
@@ -2874,6 +2986,14 @@ mod tests {
         let second = copy_destination(&root, &source);
         assert_eq!(second.file_name().unwrap(), "notes (copy 2).txt");
         std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn network_schemes_use_the_mount_path() {
+        assert!(needs_network_mount("sftp://user@host/home/user"));
+        assert!(needs_network_mount("smb://server/share"));
+        assert!(!needs_network_mount("file:///tmp"));
+        assert!(!needs_network_mount("computer:///"));
     }
 
     #[test]

@@ -21,6 +21,9 @@
   </categories>
   <url type="homepage">https://github.com/jonathonp3/sirius-os-file-manager</url>
   <releases>
+    <release version="0.1.1" date="2026-12-19">
+      <description><p>Add GVfs network locations, including SFTP, SMB, FTP, WebDAV, and NFS, with Connect to Server, credential prompts, and Other Locations/Network sidebar shortcuts.</p></description>
+    </release>
     <release version="0.1.0" date="2026-12-19">
       <description><p>Initial AppImage release with native GTK4 browsing, tabs, list/icon views, GVfs navigation, local file actions, queued copy/move operations, content search, labels, PDF/office match navigation, and remote search opt-in.</p></description>
     </release>

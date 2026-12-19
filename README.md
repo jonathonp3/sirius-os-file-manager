@@ -23,7 +23,8 @@ Early development. The initial 0.1 foundation currently provides:
 - AppImage packaging and GitHub latest-release workflow for Gearlever
 - Folder-first sorting option, hidden-file toggle, short timestamps, file type/size details
 - Double-click opens folders in Vela and files in the default application
-- Home, common XDG folders, and Trash sidebar shortcuts
+- Home, common XDG folders, Other Locations, Network, and Trash sidebar shortcuts
+- Connect to Server for SFTP, SMB/CIFS, FTP, WebDAV/WebDAVS, and NFS through GVfs with native credential prompts
 - Local file actions: New Folder, Rename, Copy, Cut, Paste, Trash, permanent delete, Copy Path
 - Multi-selection with keyboard shortcuts for common file actions
 - Queued copy/move operations with progress, cancellation, and skip/replace/keep-both conflict handling
@@ -40,7 +41,8 @@ Early development. The initial 0.1 foundation currently provides:
 - Optional Vela-managed SQLite FTS5 index for whole-word content searches
 - Text/Markdown/HTML plus PDF, ODT, DOCX, XLSX, and legacy DOC extraction
 
-Drag and drop, device mounts, and full network operations are still planned.
+Drag and drop, device mounts, remote file operations, and saved network connections
+are still planned.
 
 ## Product goals
 
