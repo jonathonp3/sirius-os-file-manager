@@ -631,4 +631,34 @@ mod tests {
             FileTypeFilter::Archives
         ));
     }
+
+    #[test]
+    fn content_search_respects_the_size_limit() {
+        let root = temp_fixture();
+        fs::write(root.join("big.txt"), "needle plus more content\n").unwrap();
+        let options = SearchOptions {
+            whole_word: false,
+            max_file_size: 4,
+            ..SearchOptions::default()
+        };
+        let pattern = build_pattern("needle", &options);
+        let regex = RegexBuilder::new(&pattern)
+            .case_insensitive(!options.case_sensitive)
+            .build()
+            .unwrap();
+        let (sender, receiver) = std::sync::mpsc::channel();
+        run_search(
+            &root,
+            &regex,
+            options,
+            Arc::new(AtomicBool::new(false)),
+            sender,
+        );
+        assert!(
+            !receiver
+                .into_iter()
+                .any(|event| matches!(event, SearchEvent::Hit(_)))
+        );
+        fs::remove_dir_all(root).unwrap();
+    }
 }

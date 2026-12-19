@@ -60,6 +60,7 @@ foundation.
 - [x] Search progress and cancellation for long scans
 - [x] Configurable maximum file size for content search
 - [x] Search scope selector: current folder, Home, Desktop, Documents, Downloads
+- [x] Custom search-folder picker
 
 ### Devices and mounts
 
@@ -129,7 +130,7 @@ requirements.
 - [x] Built-in search engine; no shelling out to `find`/`grep` per query
 - [ ] User-defined file labels/tags
 - [x] Filter by file type and modified date
-- [x] Scope selector for current folder and common XDG locations
+- [x] Scope selector for current folder, common XDG locations, and a custom folder
 - [ ] Label filter
 - [x] Search progress and cancellation
 - [ ] Local-only indexing by default; remote content search explicitly opt-in

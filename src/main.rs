@@ -71,6 +71,7 @@ struct AppState {
     search_date: gtk::DropDown,
     search_size: gtk::DropDown,
     search_scope: gtk::DropDown,
+    search_custom_root: RefCell<Option<PathBuf>>,
     search_query: RefCell<Option<String>>,
     search_options: RefCell<Option<SearchOptions>>,
     search_rx: RefCell<Option<Receiver<SearchEvent>>>,
@@ -230,6 +231,7 @@ fn build_ui(application: &adw::Application) {
         "Desktop",
         "Documents",
         "Downloads",
+        "Custom folder…",
     ]);
     search_scope.set_tooltip_text(Some("Search location"));
     let search_mode = gtk::DropDown::from_strings(&["Contents", "File names"]);
@@ -341,6 +343,7 @@ fn build_ui(application: &adw::Application) {
         search_date,
         search_size,
         search_scope,
+        search_custom_root: RefCell::new(None),
         search_query: RefCell::new(None),
         search_options: RefCell::new(None),
         search_rx: RefCell::new(None),
@@ -424,6 +427,14 @@ fn build_ui(application: &adw::Application) {
                     search_regex.is_active(),
                 ),
             );
+        }
+    });
+    let weak = Rc::downgrade(&state);
+    state.search_scope.connect_selected_notify(move |scope| {
+        if scope.selected() == 5 {
+            if let Some(state) = weak.upgrade() {
+                state.choose_search_folder();
+            }
         }
     });
     let weak = Rc::downgrade(&state);
@@ -569,8 +580,44 @@ impl AppState {
             4 => {
                 glib::user_special_dir(glib::UserDirectory::Downloads).filter(|path| path.is_dir())
             }
+            5 => self
+                .search_custom_root
+                .borrow()
+                .clone()
+                .filter(|path| path.is_dir()),
             _ => None,
         }
+    }
+
+    fn choose_search_folder(self: &Rc<Self>) {
+        let dialog = gtk::FileDialog::new();
+        dialog.set_title("Choose search folder");
+        if let Some(current) = self.search_root() {
+            let initial = gio::File::for_path(current);
+            dialog.set_initial_folder(Some(&initial));
+        }
+        let weak = Rc::downgrade(self);
+        dialog.select_folder(Some(&self.window), gio::Cancellable::NONE, move |result| {
+            let Some(state) = weak.upgrade() else {
+                return;
+            };
+            match result {
+                Ok(file) => {
+                    if let Some(path) = file.path() {
+                        state.search_scope.set_tooltip_text(Some(&format!(
+                            "Search location: {}",
+                            path.display()
+                        )));
+                        state.search_custom_root.replace(Some(path));
+                    } else {
+                        state.search_scope.set_selected(0);
+                    }
+                }
+                Err(_) => {
+                    state.search_scope.set_selected(0);
+                }
+            }
+        });
     }
 
     fn navigate_from_text(self: &Rc<Self>, text: &str) {

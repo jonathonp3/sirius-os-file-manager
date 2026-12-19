@@ -12,7 +12,7 @@ optional regular expressions.
 
 The search implementation currently provides:
 
-- Recursive content search in the current folder or Home/Desktop/Documents/Downloads
+- Recursive content search in the current folder, Home/Desktop/Documents/Downloads, or a custom folder
 - File-name search mode for the same recursive scope
 - Case-sensitive, whole-word/partial, and regular-expression toggles
 - File-type, modified-date, and maximum-file-size filters
@@ -27,8 +27,8 @@ The search implementation currently provides:
   hidden-file handling, and byte-safe highlighting
 - Search helper failures are reported as status warnings
 
-Not yet implemented: custom location picker, label filters, jump-to-match in
-non-Sagitta viewers, and the optional search index.
+Not yet implemented: label filters, jump-to-match in non-Sagitta viewers, and
+the optional search index.
 
 ## DocSearchPro as a reference
 
