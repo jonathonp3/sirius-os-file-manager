@@ -1,0 +1,657 @@
+use std::cell::{Cell, RefCell};
+use std::path::PathBuf;
+use std::rc::Rc;
+
+use glib::BoxedAnyObject;
+use gtk4 as gtk;
+use gtk4::gio;
+use gtk4::glib;
+use gtk4::prelude::*;
+use libadwaita as adw;
+use libadwaita::prelude::*;
+
+const APP_ID: &str = "org.siriusos.Vela";
+const FILE_ATTRIBUTES: &str = "standard::name,standard::display-name,standard::type,standard::icon,standard::content-type,standard::is-hidden,standard::size,time::modified";
+
+thread_local! {
+    static CURRENT_APP: RefCell<Option<Rc<AppState>>> = const { RefCell::new(None) };
+}
+
+#[derive(Clone)]
+struct Place {
+    label: &'static str,
+    icon: &'static str,
+    file: gio::File,
+}
+
+#[derive(Clone)]
+struct FileEntry {
+    file: gio::File,
+    name: String,
+    is_dir: bool,
+    detail: String,
+    icon: Option<gio::Icon>,
+}
+
+struct AppState {
+    window: adw::ApplicationWindow,
+    header_title: gtk::Label,
+    location_entry: gtk::Entry,
+    back_button: gtk::Button,
+    forward_button: gtk::Button,
+    up_button: gtk::Button,
+    places: RefCell<Vec<Place>>,
+    store: gio::ListStore,
+    current_file: RefCell<Option<gio::File>>,
+    history: RefCell<Vec<String>>,
+    history_index: Cell<usize>,
+    show_hidden: Cell<bool>,
+    folders_first: Cell<bool>,
+    status: gtk::Label,
+    generation: Cell<u64>,
+}
+
+fn main() -> glib::ExitCode {
+    if std::env::args().any(|argument| argument == "--version") {
+        println!("vela {}", env!("CARGO_PKG_VERSION"));
+        return glib::ExitCode::SUCCESS;
+    }
+
+    let application = adw::Application::builder().application_id(APP_ID).build();
+    application.connect_activate(build_ui);
+    application.run()
+}
+
+fn build_ui(application: &adw::Application) {
+    let window = adw::ApplicationWindow::builder()
+        .application(application)
+        .title("Vela")
+        .default_width(1100)
+        .default_height(720)
+        .build();
+
+    let header = adw::HeaderBar::new();
+    let back_button = gtk::Button::from_icon_name("go-previous-symbolic");
+    back_button.set_tooltip_text(Some("Back"));
+    let forward_button = gtk::Button::from_icon_name("go-next-symbolic");
+    forward_button.set_tooltip_text(Some("Forward"));
+    let up_button = gtk::Button::from_icon_name("go-up-symbolic");
+    up_button.set_tooltip_text(Some("Up"));
+    let reload_button = gtk::Button::from_icon_name("view-refresh-symbolic");
+    reload_button.set_tooltip_text(Some("Reload"));
+    let header_title = gtk::Label::new(Some("Vela"));
+    header_title.add_css_class("title");
+    header_title.set_ellipsize(gtk::pango::EllipsizeMode::End);
+    header_title.set_max_width_chars(32);
+    header.set_title_widget(Some(&header_title));
+    header.pack_start(&back_button);
+    header.pack_start(&forward_button);
+    header.pack_start(&up_button);
+    header.pack_start(&reload_button);
+
+    let hidden_toggle = gtk::CheckButton::with_label("Show hidden files");
+    let folders_toggle = gtk::CheckButton::with_label("Folders before files");
+    folders_toggle.set_active(true);
+    let options_box = gtk::Box::new(gtk::Orientation::Vertical, 6);
+    options_box.set_margin_top(10);
+    options_box.set_margin_bottom(10);
+    options_box.set_margin_start(10);
+    options_box.set_margin_end(10);
+    options_box.append(&hidden_toggle);
+    options_box.append(&folders_toggle);
+    let options_popover = gtk::Popover::new();
+    options_popover.set_child(Some(&options_box));
+    let options_button = gtk::MenuButton::new();
+    options_button.set_icon_name("open-menu-symbolic");
+    options_button.set_tooltip_text(Some("View options"));
+    options_button.set_popover(Some(&options_popover));
+    header.pack_end(&options_button);
+
+    let location_entry = gtk::Entry::new();
+    location_entry.set_placeholder_text(Some("Enter a path or URI"));
+    location_entry.set_hexpand(true);
+    let location_box = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+    location_box.set_margin_top(6);
+    location_box.set_margin_bottom(6);
+    location_box.set_margin_start(8);
+    location_box.set_margin_end(8);
+    location_box.append(&location_entry);
+
+    let sidebar = gtk::ListBox::new();
+    sidebar.add_css_class("navigation-sidebar");
+    sidebar.set_selection_mode(gtk::SelectionMode::Single);
+    let places = build_places();
+    for place in &places {
+        let row = gtk::ListBoxRow::new();
+        let row_box = gtk::Box::new(gtk::Orientation::Horizontal, 10);
+        row_box.set_margin_top(6);
+        row_box.set_margin_bottom(6);
+        row_box.set_margin_start(8);
+        row_box.set_margin_end(8);
+        let icon = gtk::Image::from_icon_name(place.icon);
+        let label = gtk::Label::new(Some(place.label));
+        label.set_xalign(0.0);
+        row_box.append(&icon);
+        row_box.append(&label);
+        row.set_child(Some(&row_box));
+        row.set_activatable(true);
+        sidebar.append(&row);
+    }
+    let sidebar_scroll = gtk::ScrolledWindow::new();
+    sidebar_scroll.set_policy(gtk::PolicyType::Never, gtk::PolicyType::Automatic);
+    sidebar_scroll.set_child(Some(&sidebar));
+    sidebar_scroll.set_size_request(205, -1);
+
+    let store = gio::ListStore::new::<BoxedAnyObject>();
+    let selection = gtk::SingleSelection::new(Some(store.clone()));
+    selection.set_autoselect(false);
+    selection.set_can_unselect(true);
+    let list_view = gtk::ListView::new(Some(selection), Some(file_list_factory()));
+    list_view.set_single_click_activate(false);
+    list_view.set_show_separators(true);
+    list_view.set_vexpand(true);
+    list_view.set_hexpand(true);
+    let list_scroll = gtk::ScrolledWindow::new();
+    list_scroll.set_policy(gtk::PolicyType::Automatic, gtk::PolicyType::Automatic);
+    list_scroll.set_child(Some(&list_view));
+    list_scroll.set_hexpand(true);
+    list_scroll.set_vexpand(true);
+
+    let paned = gtk::Paned::new(gtk::Orientation::Horizontal);
+    paned.set_start_child(Some(&sidebar_scroll));
+    paned.set_end_child(Some(&list_scroll));
+    paned.set_position(220);
+    paned.set_resize_start_child(false);
+    paned.set_shrink_start_child(false);
+    paned.set_vexpand(true);
+
+    let status = gtk::Label::new(Some("Ready"));
+    status.set_xalign(0.0);
+    status.set_margin_top(4);
+    status.set_margin_bottom(6);
+    status.set_margin_start(10);
+    status.set_margin_end(10);
+    status.add_css_class("dim-label");
+
+    let content = gtk::Box::new(gtk::Orientation::Vertical, 0);
+    content.append(&location_box);
+    content.append(&paned);
+    content.append(&status);
+
+    let toolbar = adw::ToolbarView::new();
+    toolbar.add_top_bar(&header);
+    toolbar.set_content(Some(&content));
+    window.set_content(Some(&toolbar));
+
+    let state = Rc::new(AppState {
+        window: window.clone(),
+        header_title: header_title.clone(),
+        location_entry: location_entry.clone(),
+        back_button: back_button.clone(),
+        forward_button: forward_button.clone(),
+        up_button: up_button.clone(),
+        places: RefCell::new(places),
+        store,
+        current_file: RefCell::new(None),
+        history: RefCell::new(Vec::new()),
+        history_index: Cell::new(0),
+        show_hidden: Cell::new(false),
+        folders_first: Cell::new(true),
+        status: status.clone(),
+        generation: Cell::new(0),
+    });
+
+    let weak = Rc::downgrade(&state);
+    back_button.connect_clicked(move |_| {
+        if let Some(state) = weak.upgrade() {
+            state.go_back();
+        }
+    });
+    let weak = Rc::downgrade(&state);
+    forward_button.connect_clicked(move |_| {
+        if let Some(state) = weak.upgrade() {
+            state.go_forward();
+        }
+    });
+    let weak = Rc::downgrade(&state);
+    up_button.connect_clicked(move |_| {
+        if let Some(state) = weak.upgrade() {
+            state.go_up();
+        }
+    });
+    let weak = Rc::downgrade(&state);
+    reload_button.connect_clicked(move |_| {
+        if let Some(state) = weak.upgrade() {
+            state.reload_current();
+        }
+    });
+    let weak = Rc::downgrade(&state);
+    location_entry.connect_activate(move |entry| {
+        if let Some(state) = weak.upgrade() {
+            state.navigate_from_text(&entry.text());
+        }
+    });
+    let weak = Rc::downgrade(&state);
+    sidebar.connect_row_activated(move |_, row| {
+        if let Some(state) = weak.upgrade() {
+            if let Some(place) = state.places.borrow().get(row.index() as usize) {
+                state.navigate_to(place.file.clone(), true);
+            }
+        }
+    });
+    let weak = Rc::downgrade(&state);
+    hidden_toggle.connect_toggled(move |button| {
+        if let Some(state) = weak.upgrade() {
+            state.show_hidden.set(button.is_active());
+            state.reload_current();
+        }
+    });
+    let weak = Rc::downgrade(&state);
+    folders_toggle.connect_toggled(move |button| {
+        if let Some(state) = weak.upgrade() {
+            state.folders_first.set(button.is_active());
+            state.reload_current();
+        }
+    });
+    let weak = Rc::downgrade(&state);
+    list_view.connect_activate(move |_, position| {
+        if let Some(state) = weak.upgrade() {
+            if let Some(object) = state.store.item(position) {
+                if let Some(entry) = object.downcast::<BoxedAnyObject>().ok() {
+                    let entry = entry.borrow::<FileEntry>().clone();
+                    state.open_entry(entry);
+                }
+            }
+        }
+    });
+
+    CURRENT_APP.with(|slot| *slot.borrow_mut() = Some(state.clone()));
+    window.present();
+    state.navigate_to(gio::File::for_path(glib::home_dir()), true);
+}
+
+impl AppState {
+    fn navigate_from_text(self: &Rc<Self>, text: &str) {
+        let Some(file) = file_from_text(text) else {
+            self.status.set_text("Enter a path or URI");
+            return;
+        };
+        self.navigate_to(file, true);
+    }
+
+    fn navigate_to(self: &Rc<Self>, file: gio::File, record: bool) {
+        let uri = file.uri().to_string();
+        if record {
+            let mut history = self.history.borrow_mut();
+            let index = self.history_index.get();
+            history.truncate(index + 1);
+            if history.get(index).map(String::as_str) != Some(uri.as_str()) {
+                history.push(uri);
+                self.history_index.set(history.len() - 1);
+            }
+        }
+        self.current_file.replace(Some(file.clone()));
+        self.update_location(&file);
+        self.load_directory(file);
+    }
+
+    fn reload_current(self: &Rc<Self>) {
+        if let Some(file) = self.current_file.borrow().clone() {
+            self.load_directory(file);
+        }
+    }
+
+    fn go_back(self: &Rc<Self>) {
+        let index = self.history_index.get();
+        if index == 0 {
+            return;
+        }
+        let target = self.history.borrow()[index - 1].clone();
+        self.history_index.set(index - 1);
+        self.navigate_to(gio::File::for_uri(&target), false);
+    }
+
+    fn go_forward(self: &Rc<Self>) {
+        let index = self.history_index.get();
+        let Some(target) = self.history.borrow().get(index + 1).cloned() else {
+            return;
+        };
+        self.history_index.set(index + 1);
+        self.navigate_to(gio::File::for_uri(&target), false);
+    }
+
+    fn go_up(self: &Rc<Self>) {
+        if let Some(file) = self.current_file.borrow().clone() {
+            if let Some(parent) = file.parent() {
+                self.navigate_to(parent, true);
+            }
+        }
+    }
+
+    fn update_location(&self, file: &gio::File) {
+        let uri = file.uri().to_string();
+        let display = file
+            .path()
+            .map(|path| path.display().to_string())
+            .unwrap_or(uri);
+        self.location_entry.set_text(&display);
+        let home = glib::home_dir();
+        let title = if file.path().as_deref() == Some(home.as_path()) {
+            "Home".to_string()
+        } else {
+            file.basename()
+                .map(|name| name.to_string_lossy().to_string())
+                .unwrap_or_else(|| "File System".to_string())
+        };
+        self.header_title.set_text(&title);
+        self.window.set_title(Some(&format!("{title} — Vela")));
+        self.up_button.set_sensitive(file.parent().is_some());
+        let history = self.history.borrow();
+        let index = self.history_index.get();
+        self.back_button.set_sensitive(index > 0);
+        self.forward_button.set_sensitive(index + 1 < history.len());
+    }
+
+    fn load_directory(self: &Rc<Self>, file: gio::File) {
+        let generation = self.generation.get().wrapping_add(1);
+        self.generation.set(generation);
+        self.status.set_text("Loading…");
+        let weak = Rc::downgrade(self);
+        glib::spawn_future_local(async move {
+            let result = async {
+                let enumerator = file
+                    .enumerate_children_future(
+                        FILE_ATTRIBUTES,
+                        gio::FileQueryInfoFlags::NONE,
+                        glib::Priority::DEFAULT,
+                    )
+                    .await?;
+                let mut infos = Vec::new();
+                loop {
+                    let batch = enumerator
+                        .next_files_future(100, glib::Priority::DEFAULT)
+                        .await?;
+                    if batch.is_empty() {
+                        break;
+                    }
+                    infos.extend(batch);
+                }
+                Ok::<_, glib::Error>(infos)
+            }
+            .await;
+
+            let Some(state) = weak.upgrade() else {
+                return;
+            };
+            if state.generation.get() != generation {
+                return;
+            }
+            match result {
+                Ok(infos) => {
+                    let mut entries: Vec<FileEntry> = infos
+                        .into_iter()
+                        .filter(|info| state.show_hidden.get() || !info.is_hidden())
+                        .map(|info| {
+                            let child = file.resolve_relative_path(info.name());
+                            file_entry(child, info)
+                        })
+                        .collect();
+                    sort_entries(&mut entries, state.folders_first.get());
+                    state.store.remove_all();
+                    for entry in entries {
+                        state.store.append(&BoxedAnyObject::new(entry));
+                    }
+                    state
+                        .status
+                        .set_text(&format!("{} items", state.store.n_items()));
+                }
+                Err(error) => {
+                    state.store.remove_all();
+                    state
+                        .status
+                        .set_text(&format!("Could not open folder: {error}"));
+                }
+            }
+        });
+    }
+
+    fn open_entry(self: &Rc<Self>, entry: FileEntry) {
+        if entry.is_dir {
+            self.navigate_to(entry.file, true);
+            return;
+        }
+        if let Err(error) = gio::AppInfo::launch_default_for_uri(
+            entry.file.uri().as_str(),
+            None::<&gio::AppLaunchContext>,
+        ) {
+            self.status
+                .set_text(&format!("Could not open {}: {error}", entry.name));
+        }
+    }
+}
+
+fn file_list_factory() -> gtk::SignalListItemFactory {
+    let factory = gtk::SignalListItemFactory::new();
+    factory.connect_setup(|_, list_item| {
+        let Some(list_item) = list_item.downcast_ref::<gtk::ListItem>() else {
+            return;
+        };
+        let row = gtk::Box::new(gtk::Orientation::Horizontal, 10);
+        row.set_margin_top(4);
+        row.set_margin_bottom(4);
+        row.set_margin_start(6);
+        row.set_margin_end(6);
+        let icon = gtk::Image::new();
+        icon.set_pixel_size(32);
+        let text = gtk::Box::new(gtk::Orientation::Vertical, 0);
+        text.set_hexpand(true);
+        let name = gtk::Label::new(None);
+        name.set_xalign(0.0);
+        name.set_ellipsize(gtk::pango::EllipsizeMode::Middle);
+        let detail = gtk::Label::new(None);
+        detail.set_xalign(0.0);
+        detail.set_ellipsize(gtk::pango::EllipsizeMode::End);
+        detail.add_css_class("dim-label");
+        text.append(&name);
+        text.append(&detail);
+        row.append(&icon);
+        row.append(&text);
+        list_item.set_child(Some(&row));
+        list_item.set_activatable(true);
+    });
+    factory.connect_bind(|_, list_item| {
+        let Some(list_item) = list_item.downcast_ref::<gtk::ListItem>() else {
+            return;
+        };
+        let Some(item) = list_item.item() else {
+            return;
+        };
+        let Some(object) = item.downcast::<BoxedAnyObject>().ok() else {
+            return;
+        };
+        let entry = object.borrow::<FileEntry>();
+        let Some((icon, name, detail)) = row_widgets(list_item) else {
+            return;
+        };
+        if let Some(entry_icon) = entry.icon.as_ref() {
+            icon.set_from_gicon(entry_icon);
+        } else if entry.is_dir {
+            icon.set_icon_name(Some("folder-symbolic"));
+        } else {
+            icon.set_icon_name(Some("text-x-generic-symbolic"));
+        }
+        name.set_text(&entry.name);
+        detail.set_text(&entry.detail);
+    });
+    factory
+}
+
+fn row_widgets(list_item: &gtk::ListItem) -> Option<(gtk::Image, gtk::Label, gtk::Label)> {
+    let row = list_item.child()?.downcast::<gtk::Box>().ok()?;
+    let icon = row.first_child()?.downcast::<gtk::Image>().ok()?;
+    let text = row.last_child()?.downcast::<gtk::Box>().ok()?;
+    let name = text.first_child()?.downcast::<gtk::Label>().ok()?;
+    let detail = text.last_child()?.downcast::<gtk::Label>().ok()?;
+    Some((icon, name, detail))
+}
+
+fn file_entry(file: gio::File, info: gio::FileInfo) -> FileEntry {
+    let name = info.display_name().to_string();
+    let is_dir = info.file_type() == gio::FileType::Directory;
+    let kind = if is_dir {
+        "Folder".to_string()
+    } else {
+        info.content_type()
+            .map(|content_type| {
+                gio::content_type_get_description(content_type.as_str()).to_string()
+            })
+            .unwrap_or_else(|| "File".to_string())
+    };
+    let mut detail = kind;
+    if !is_dir {
+        detail.push_str(" · ");
+        detail.push_str(&format_size(info.size()));
+    }
+    let modified = format_time(info.modification_date_time());
+    if !modified.is_empty() {
+        detail.push_str(" · ");
+        detail.push_str(&modified);
+    }
+    FileEntry {
+        file,
+        name,
+        is_dir,
+        detail,
+        icon: info.icon(),
+    }
+}
+
+fn sort_entries(entries: &mut [FileEntry], folders_first: bool) {
+    entries.sort_by(|left, right| {
+        let folder_order = if folders_first {
+            right.is_dir.cmp(&left.is_dir)
+        } else {
+            std::cmp::Ordering::Equal
+        };
+        folder_order.then_with(|| left.name.to_lowercase().cmp(&right.name.to_lowercase()))
+    });
+}
+
+fn format_size(size: i64) -> String {
+    let size = size.max(0) as f64;
+    if size < 1024.0 {
+        format!("{size:.0} B")
+    } else if size < 1024.0 * 1024.0 {
+        format!("{:.1} KB", size / 1024.0)
+    } else if size < 1024.0 * 1024.0 * 1024.0 {
+        format!("{:.1} MB", size / (1024.0 * 1024.0))
+    } else {
+        format!("{:.1} GB", size / (1024.0 * 1024.0 * 1024.0))
+    }
+}
+
+fn format_time(value: Option<glib::DateTime>) -> String {
+    let Some(value) = value else {
+        return String::new();
+    };
+    let value = value.to_local().unwrap_or(value);
+    if let Ok(now) = glib::DateTime::now_local() {
+        let value_day = value.format("%Y-%m-%d").ok();
+        let now_day = now.format("%Y-%m-%d").ok();
+        if value_day == now_day {
+            return format!(
+                "Today {}",
+                value
+                    .format("%H:%M")
+                    .map(|time| time.to_string())
+                    .unwrap_or_default()
+            );
+        }
+        if let Ok(yesterday) = now.add_days(-1) {
+            if value.format("%Y-%m-%d").ok() == yesterday.format("%Y-%m-%d").ok() {
+                return format!(
+                    "Yesterday {}",
+                    value
+                        .format("%H:%M")
+                        .map(|time| time.to_string())
+                        .unwrap_or_default()
+                );
+            }
+        }
+    }
+    value
+        .format("%d %b %Y")
+        .map(|text| text.to_string())
+        .unwrap_or_default()
+}
+
+fn build_places() -> Vec<Place> {
+    let mut places = vec![Place {
+        label: "Home",
+        icon: "user-home-symbolic",
+        file: gio::File::for_path(glib::home_dir()),
+    }];
+    for (directory, label, icon) in [
+        (
+            glib::UserDirectory::Desktop,
+            "Desktop",
+            "user-desktop-symbolic",
+        ),
+        (
+            glib::UserDirectory::Documents,
+            "Documents",
+            "folder-documents-symbolic",
+        ),
+        (
+            glib::UserDirectory::Downloads,
+            "Downloads",
+            "folder-download-symbolic",
+        ),
+        (glib::UserDirectory::Music, "Music", "folder-music-symbolic"),
+        (
+            glib::UserDirectory::Pictures,
+            "Pictures",
+            "folder-pictures-symbolic",
+        ),
+        (
+            glib::UserDirectory::Videos,
+            "Videos",
+            "folder-videos-symbolic",
+        ),
+    ] {
+        if let Some(path) = glib::user_special_dir(directory) {
+            if path.is_dir() {
+                places.push(Place {
+                    label,
+                    icon,
+                    file: gio::File::for_path(path),
+                });
+            }
+        }
+    }
+    places.push(Place {
+        label: "Trash",
+        icon: "user-trash-symbolic",
+        file: gio::File::for_uri("trash:///"),
+    });
+    places
+}
+
+fn file_from_text(text: &str) -> Option<gio::File> {
+    let text = text.trim();
+    if text.is_empty() {
+        return None;
+    }
+    if text.contains("://") {
+        return Some(gio::File::for_uri(text));
+    }
+    let home = glib::home_dir();
+    let path = if text == "~" {
+        home
+    } else if let Some(rest) = text.strip_prefix("~/") {
+        home.join(rest)
+    } else {
+        PathBuf::from(text)
+    };
+    Some(gio::File::for_path(path))
+}

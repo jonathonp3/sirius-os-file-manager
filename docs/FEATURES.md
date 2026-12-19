@@ -10,7 +10,7 @@ foundation.
 
 - [ ] Simple default interface with location bar, sidebar, and uncluttered file view
 - [ ] Breadcrumb location bar plus editable/URI location entry
-- [ ] Back, forward, up, and reload
+- [x] Back, forward, up, and reload
 - [ ] Tabs, new tab, close tab, and move tab
 - [ ] Open in new tab/window
 - [ ] Keyboard-first navigation and focus order
@@ -21,12 +21,12 @@ foundation.
 - [ ] Icon view with adjustable icon sizes
 - [ ] Detailed list view with sortable columns
 - [ ] Sorting by name, type, size, modified time, and permissions
-- [ ] Sort folders before files by default, with an optional toggle
-- [ ] Double-click opens items; single-click selects; Enter opens the selection
+- [x] Sort folders before files by default, with an optional toggle
+- [x] Double-click opens items; single-click selects; Enter opens the selection
 - [ ] Thumbnail previews with asynchronous generation and cache
 - [ ] Folder item counts shown asynchronously in list/status where available
-- [ ] Short timestamp format: Today/Yesterday with time, recent weekday, or date
-- [ ] Show/hide hidden files
+- [x] Short timestamp format: Today/Yesterday with time, recent weekday, or date
+- [x] Show/hide hidden files
 - [ ] Sidebar: Home, Desktop, Documents, Downloads, Music, Pictures, Videos, Recent, Trash
 - [ ] Sidebar: bookmarks, mounted drives, removable media, Other Locations, Network
 - [ ] Per-folder view preferences

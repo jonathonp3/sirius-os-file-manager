@@ -1,0 +1,14 @@
+[package]
+name = "vela"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.92"
+authors = ["Sirius OS contributors"]
+license = "MIT"
+repository = "https://github.com/jonathonp3/sirius-os-file-manager"
+description = "Vela — native file manager for Sirius OS"
+
+[dependencies]
+gtk4 = { version = "0.11", features = ["v4_12"] }
+glib = "0.22"
+libadwaita = { version = "0.9", features = ["v1_5"] }

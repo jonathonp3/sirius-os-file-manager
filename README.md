@@ -14,8 +14,16 @@ naming pattern used by Pictor, Sagitta, and the other Sirius applications.
 
 ## Status
 
-Planning. This repository currently contains the product scope, feature
-roadmap, and networking design. Implementation has not started yet.
+Early development. The initial 0.1 foundation currently provides:
+
+- Native GTK4/libadwaita window with sidebar and editable location bar
+- Async GIO/GVfs directory loading with back, forward, up, and reload
+- Folder-first sorting option, hidden-file toggle, short timestamps, file type/size details
+- Double-click opens folders in Vela and files in the default application
+- Home, common XDG folders, and Trash sidebar shortcuts
+
+Tabs, icon view, file operations, search, device mounts, and full network
+operations are still planned.
 
 ## Product goals
 
@@ -154,3 +162,13 @@ reimplement remote protocols.
 ## License
 
 MIT. See [LICENSE](LICENSE).
+
+## Build
+
+Fedora build dependencies:
+
+```bash
+sudo dnf install gtk4-devel libadwaita-devel
+cargo build
+cargo run
+```
