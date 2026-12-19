@@ -25,6 +25,7 @@ Early development. The initial 0.1 foundation currently provides:
 - Nautilus-like row spacing in the list view
 - Compact single-line file rows for Nautilus-like density
 - Dense icon grid with 64px icons at the default zoom, about 19 folders across on a full-size screen
+- Toggle icon view with `Ctrl+I`
 - Icon-view and list-view zoom: `Ctrl+-` smaller, `Ctrl+=` larger, `Ctrl+0` reset; list icons go up to 96px
 - Persistent scrollbars in the sidebar and main file/search views
 - Empty-space right-click menu: New Folder, New Document name/format dialog with a Start from template dropdown, Open With, Open in Console, Paste, and Select All

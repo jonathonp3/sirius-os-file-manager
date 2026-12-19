@@ -315,6 +315,7 @@ fn build_ui(application: &adw::Application) {
     options_box.append(&hidden_toggle);
     options_box.append(&folders_toggle);
     let icons_toggle = gtk::CheckButton::with_label("Icon view");
+    icons_toggle.set_tooltip_text(Some("Show files as a grid of icons (Ctrl+I)"));
     icons_toggle.set_active(settings.icon_view);
     options_box.append(&icons_toggle);
     let zoom_box = gtk::Box::new(gtk::Orientation::Horizontal, 4);
@@ -1111,6 +1112,13 @@ fn build_ui(application: &adw::Application) {
             return glib::Propagation::Proceed;
         }
         let handled = match key {
+            gtk::gdk::Key::i | gtk::gdk::Key::I => {
+                if let Some(state) = weak.upgrade() {
+                    let active = !state.icons_toggle.is_active();
+                    state.icons_toggle.set_active(active);
+                }
+                true
+            }
             gtk::gdk::Key::h | gtk::gdk::Key::H => {
                 if let Some(state) = weak.upgrade() {
                     let active = !state.hidden_toggle.is_active();

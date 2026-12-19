@@ -21,6 +21,9 @@
   </categories>
   <url type="homepage">https://github.com/jonathonp3/sirius-os-file-manager</url>
   <releases>
+    <release version="0.1.27" date="2026-12-20">
+      <description><p>Add Ctrl+I to toggle between list view and icon view.</p></description>
+    </release>
     <release version="0.1.26" date="2026-12-20">
       <description><p>Show mounted drives in the sidebar, with a Settings option to hide non-removable fstab mounts while keeping USB/removable drives visible. Add Open, Unmount, and Eject actions to mount entries.</p></description>
     </release>
