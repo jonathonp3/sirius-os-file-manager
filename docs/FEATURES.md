@@ -56,8 +56,8 @@ foundation.
 ### Search
 
 - [ ] Filename search with location and file-type filters
-- [ ] Content search with case-sensitive, whole-word/partial, and regex options
-- [ ] Search progress and cancellation for long scans
+- [x] Content search with case-sensitive, whole-word/partial, and regex options
+- [x] Search progress and cancellation for long scans
 
 ### Devices and mounts
 
@@ -118,14 +118,14 @@ requirements.
 
 ## Content search and labels
 
-- [ ] Search inside plain-text and Markdown files
-- [ ] Search inside office documents: `.docx`, `.odt`, `.xlsx`
-- [ ] Result rows with filename, folder path, file type, and highlighted excerpt
+- [x] Search inside plain-text and Markdown files
+- [x] Search inside office documents: `.docx`, `.odt`, `.xlsx`
+- [x] Result rows with filename, folder path, file type, and highlighted excerpt
 - [ ] Open results; jump to the match where the viewer/format supports it
-- [ ] Built-in search engine; no shelling out to `find`/`grep` per query
+- [x] Built-in search engine; no shelling out to `find`/`grep` per query
 - [ ] User-defined file labels/tags
 - [ ] Filter by location, file type, date, and label
-- [ ] Search progress and cancellation
+- [x] Search progress and cancellation
 - [ ] Local-only indexing by default; remote content search explicitly opt-in
 
 Design note: prefer the host's local search index when it is available. A

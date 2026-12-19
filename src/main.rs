@@ -1,8 +1,12 @@
 use std::cell::{Cell, RefCell};
 use std::path::PathBuf;
 use std::rc::Rc;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{self, Receiver};
 
 use glib::BoxedAnyObject;
+use glib::ControlFlow;
 use gtk4 as gtk;
 use gtk4::gio;
 use gtk4::glib;
@@ -12,6 +16,9 @@ use libadwaita::prelude::*;
 
 const APP_ID: &str = "org.siriusos.Vela";
 const FILE_ATTRIBUTES: &str = "standard::name,standard::display-name,standard::type,standard::icon,standard::content-type,standard::is-hidden,standard::size,time::modified";
+
+mod search;
+use search::{SearchEvent, SearchHit, SearchOptions};
 
 thread_local! {
     static CURRENT_APP: RefCell<Option<Rc<AppState>>> = const { RefCell::new(None) };
@@ -49,6 +56,11 @@ struct AppState {
     folders_first: Cell<bool>,
     status: gtk::Label,
     generation: Cell<u64>,
+    stack: gtk::Stack,
+    search_entry: gtk::SearchEntry,
+    search_store: gio::ListStore,
+    search_rx: RefCell<Option<Receiver<SearchEvent>>>,
+    search_cancel: RefCell<Option<Arc<AtomicBool>>>,
 }
 
 fn main() -> glib::ExitCode {
@@ -110,12 +122,27 @@ fn build_ui(application: &adw::Application) {
     let location_entry = gtk::Entry::new();
     location_entry.set_placeholder_text(Some("Enter a path or URI"));
     location_entry.set_hexpand(true);
+    let search_entry = gtk::SearchEntry::new();
+    search_entry.set_placeholder_text(Some("Search file contents"));
+    search_entry.set_width_chars(24);
+    search_entry.set_tooltip_text(Some("Search file contents recursively in this folder"));
+    let case_button = gtk::ToggleButton::with_label("Aa");
+    case_button.set_tooltip_text(Some("Match case"));
+    let whole_button = gtk::ToggleButton::with_label("W");
+    whole_button.set_tooltip_text(Some("Whole word"));
+    whole_button.set_active(true);
+    let regex_button = gtk::ToggleButton::with_label(".*");
+    regex_button.set_tooltip_text(Some("Regular expression"));
     let location_box = gtk::Box::new(gtk::Orientation::Horizontal, 0);
     location_box.set_margin_top(6);
     location_box.set_margin_bottom(6);
     location_box.set_margin_start(8);
     location_box.set_margin_end(8);
     location_box.append(&location_entry);
+    location_box.append(&search_entry);
+    location_box.append(&case_button);
+    location_box.append(&whole_button);
+    location_box.append(&regex_button);
 
     let sidebar = gtk::ListBox::new();
     sidebar.add_css_class("navigation-sidebar");
@@ -157,9 +184,31 @@ fn build_ui(application: &adw::Application) {
     list_scroll.set_hexpand(true);
     list_scroll.set_vexpand(true);
 
+    let search_store = gio::ListStore::new::<BoxedAnyObject>();
+    let search_selection = gtk::SingleSelection::new(Some(search_store.clone()));
+    search_selection.set_autoselect(false);
+    search_selection.set_can_unselect(true);
+    let search_view = gtk::ListView::new(Some(search_selection), Some(search_result_factory()));
+    search_view.set_single_click_activate(false);
+    search_view.set_show_separators(true);
+    search_view.set_vexpand(true);
+    search_view.set_hexpand(true);
+    let search_scroll = gtk::ScrolledWindow::new();
+    search_scroll.set_policy(gtk::PolicyType::Automatic, gtk::PolicyType::Automatic);
+    search_scroll.set_child(Some(&search_view));
+    search_scroll.set_hexpand(true);
+    search_scroll.set_vexpand(true);
+
+    let stack = gtk::Stack::new();
+    stack.add_named(&list_scroll, Some("files"));
+    stack.add_named(&search_scroll, Some("search"));
+    stack.set_visible_child_name("files");
+    stack.set_hexpand(true);
+    stack.set_vexpand(true);
+
     let paned = gtk::Paned::new(gtk::Orientation::Horizontal);
     paned.set_start_child(Some(&sidebar_scroll));
-    paned.set_end_child(Some(&list_scroll));
+    paned.set_end_child(Some(&stack));
     paned.set_position(220);
     paned.set_resize_start_child(false);
     paned.set_shrink_start_child(false);
@@ -199,6 +248,11 @@ fn build_ui(application: &adw::Application) {
         folders_first: Cell::new(true),
         status: status.clone(),
         generation: Cell::new(0),
+        stack: stack.clone(),
+        search_entry: search_entry.clone(),
+        search_store,
+        search_rx: RefCell::new(None),
+        search_cancel: RefCell::new(None),
     });
 
     let weak = Rc::downgrade(&state);
@@ -264,6 +318,67 @@ fn build_ui(application: &adw::Application) {
             }
         }
     });
+    let weak = Rc::downgrade(&state);
+    let search_case = case_button.clone();
+    let search_whole = whole_button.clone();
+    let search_regex = regex_button.clone();
+    search_entry.connect_activate(move |entry| {
+        if let Some(state) = weak.upgrade() {
+            state.start_search(
+                entry.text().as_str(),
+                SearchOptions {
+                    case_sensitive: search_case.is_active(),
+                    whole_word: search_whole.is_active(),
+                    regex: search_regex.is_active(),
+                    include_hidden: state.show_hidden.get(),
+                    ..SearchOptions::default()
+                },
+            );
+        }
+    });
+    let weak = Rc::downgrade(&state);
+    search_entry.connect_search_changed(move |entry| {
+        if let Some(state) = weak.upgrade() {
+            if entry.text().is_empty() {
+                state.show_file_view();
+            }
+        }
+    });
+    let weak = Rc::downgrade(&state);
+    search_entry.connect_stop_search(move |_| {
+        if let Some(state) = weak.upgrade() {
+            state.show_file_view();
+        }
+    });
+    let weak = Rc::downgrade(&state);
+    search_view.connect_activate(move |_, position| {
+        if let Some(state) = weak.upgrade() {
+            if let Some(object) = state.search_store.item(position) {
+                if let Some(hit) = object.downcast::<BoxedAnyObject>().ok() {
+                    let (path, name) = {
+                        let hit = hit.borrow::<SearchHit>();
+                        (hit.path.clone(), hit.name.clone())
+                    };
+                    state.open_file(gio::File::for_path(path), &name);
+                }
+            }
+        }
+    });
+    let weak = Rc::downgrade(&state);
+    glib::timeout_add_local(std::time::Duration::from_millis(50), move || {
+        if let Some(state) = weak.upgrade() {
+            let events = state
+                .search_rx
+                .borrow()
+                .as_ref()
+                .map(|receiver| receiver.try_iter().collect::<Vec<_>>())
+                .unwrap_or_default();
+            for event in events {
+                state.handle_search_event(event);
+            }
+        }
+        ControlFlow::Continue
+    });
 
     CURRENT_APP.with(|slot| *slot.borrow_mut() = Some(state.clone()));
     window.present();
@@ -280,6 +395,11 @@ impl AppState {
     }
 
     fn navigate_to(self: &Rc<Self>, file: gio::File, record: bool) {
+        self.cancel_search();
+        if !self.search_entry.text().is_empty() {
+            self.search_entry.set_text("");
+        }
+        self.stack.set_visible_child_name("files");
         let uri = file.uri().to_string();
         if record {
             let mut history = self.history.borrow_mut();
@@ -415,17 +535,98 @@ impl AppState {
         });
     }
 
+    fn start_search(self: &Rc<Self>, query: &str, options: SearchOptions) {
+        let query = query.trim();
+        if query.is_empty() {
+            self.show_file_view();
+            return;
+        }
+        let Some(root) = self
+            .current_file
+            .borrow()
+            .as_ref()
+            .and_then(|file| file.path())
+        else {
+            self.status
+                .set_text("Content search is available for local folders only");
+            return;
+        };
+        self.cancel_search();
+        let cancel = Arc::new(AtomicBool::new(false));
+        *self.search_cancel.borrow_mut() = Some(cancel.clone());
+        let (sender, receiver) = mpsc::channel();
+        *self.search_rx.borrow_mut() = Some(receiver);
+        self.search_store.remove_all();
+        self.stack.set_visible_child_name("search");
+        self.status.set_text("Searching…");
+        if let Err(error) = search::spawn_search(root, query.to_string(), options, cancel, sender) {
+            self.search_rx.borrow_mut().take();
+            self.search_cancel.borrow_mut().take();
+            self.stack.set_visible_child_name("files");
+            self.status.set_text(&error);
+        }
+    }
+
+    fn cancel_search(&self) {
+        if let Some(cancel) = self.search_cancel.borrow_mut().take() {
+            cancel.store(true, Ordering::Relaxed);
+        }
+        self.search_rx.borrow_mut().take();
+    }
+
+    fn show_file_view(&self) {
+        self.cancel_search();
+        self.stack.set_visible_child_name("files");
+        self.status
+            .set_text(&format!("{} items", self.store.n_items()));
+    }
+
+    fn handle_search_event(self: &Rc<Self>, event: SearchEvent) {
+        match event {
+            SearchEvent::Hit(hit) => {
+                self.search_store.append(&BoxedAnyObject::new(hit));
+            }
+            SearchEvent::Progress { scanned, hits } => {
+                self.status.set_text(&format!(
+                    "Searching… {scanned} files scanned, {hits} matches"
+                ));
+            }
+            SearchEvent::Finished {
+                scanned,
+                hits,
+                cancelled,
+                warnings,
+            } => {
+                self.search_rx.borrow_mut().take();
+                self.search_cancel.borrow_mut().take();
+                let mut text = if cancelled {
+                    format!("Search cancelled · {hits} matches · {scanned} files scanned")
+                } else {
+                    format!("{hits} matches · {scanned} files scanned")
+                };
+                if !warnings.is_empty() {
+                    text.push_str(&format!(" · {} helper warnings", warnings.len()));
+                }
+                self.status.set_text(&text);
+            }
+        }
+    }
+
     fn open_entry(self: &Rc<Self>, entry: FileEntry) {
         if entry.is_dir {
             self.navigate_to(entry.file, true);
             return;
         }
+        self.open_file(entry.file, &entry.name);
+    }
+
+    fn open_file(&self, file: gio::File, name: &str) {
         if let Err(error) = gio::AppInfo::launch_default_for_uri(
-            entry.file.uri().as_str(),
+            file.uri().as_str(),
             None::<&gio::AppLaunchContext>,
         ) {
             self.status
-                .set_text(&format!("Could not open {}: {error}", entry.name));
+                .set_text(&format!("Could not open {name}: {error}"));
         }
     }
 }
@@ -486,6 +687,61 @@ fn file_list_factory() -> gtk::SignalListItemFactory {
     factory
 }
 
+fn search_result_factory() -> gtk::SignalListItemFactory {
+    let factory = gtk::SignalListItemFactory::new();
+    factory.connect_setup(|_, list_item| {
+        let Some(list_item) = list_item.downcast_ref::<gtk::ListItem>() else {
+            return;
+        };
+        let row = gtk::Box::new(gtk::Orientation::Horizontal, 10);
+        row.set_margin_top(4);
+        row.set_margin_bottom(4);
+        row.set_margin_start(6);
+        row.set_margin_end(6);
+        let icon = gtk::Image::from_icon_name("text-x-generic-symbolic");
+        icon.set_pixel_size(32);
+        let text = gtk::Box::new(gtk::Orientation::Vertical, 0);
+        text.set_hexpand(true);
+        let name = gtk::Label::new(None);
+        name.set_xalign(0.0);
+        name.set_ellipsize(gtk::pango::EllipsizeMode::Middle);
+        let path = gtk::Label::new(None);
+        path.set_xalign(0.0);
+        path.set_ellipsize(gtk::pango::EllipsizeMode::Middle);
+        path.add_css_class("dim-label");
+        let excerpt = gtk::Label::new(None);
+        excerpt.set_xalign(0.0);
+        excerpt.set_ellipsize(gtk::pango::EllipsizeMode::End);
+        text.append(&name);
+        text.append(&path);
+        text.append(&excerpt);
+        row.append(&icon);
+        row.append(&text);
+        list_item.set_child(Some(&row));
+        list_item.set_activatable(true);
+    });
+    factory.connect_bind(|_, list_item| {
+        let Some(list_item) = list_item.downcast_ref::<gtk::ListItem>() else {
+            return;
+        };
+        let Some(item) = list_item.item() else {
+            return;
+        };
+        let Some(object) = item.downcast::<BoxedAnyObject>().ok() else {
+            return;
+        };
+        let hit = object.borrow::<SearchHit>();
+        let Some((_icon, name, path, excerpt)) = search_row_widgets(list_item) else {
+            return;
+        };
+        name.set_text(&hit.name);
+        path.set_text(&format!("{} · {}", hit.parent, hit.kind));
+        excerpt.set_markup(&hit.excerpt_markup);
+        excerpt.set_tooltip_text(Some(&hit.excerpt));
+    });
+    factory
+}
+
 fn row_widgets(list_item: &gtk::ListItem) -> Option<(gtk::Image, gtk::Label, gtk::Label)> {
     let row = list_item.child()?.downcast::<gtk::Box>().ok()?;
     let icon = row.first_child()?.downcast::<gtk::Image>().ok()?;
@@ -493,6 +749,22 @@ fn row_widgets(list_item: &gtk::ListItem) -> Option<(gtk::Image, gtk::Label, gtk
     let name = text.first_child()?.downcast::<gtk::Label>().ok()?;
     let detail = text.last_child()?.downcast::<gtk::Label>().ok()?;
     Some((icon, name, detail))
+}
+
+fn search_row_widgets(
+    list_item: &gtk::ListItem,
+) -> Option<(gtk::Image, gtk::Label, gtk::Label, gtk::Label)> {
+    let row = list_item.child()?.downcast::<gtk::Box>().ok()?;
+    let icon = row.first_child()?.downcast::<gtk::Image>().ok()?;
+    let text = row.last_child()?.downcast::<gtk::Box>().ok()?;
+    let name = text.first_child()?.downcast::<gtk::Label>().ok()?;
+    let path = text
+        .first_child()?
+        .next_sibling()?
+        .downcast::<gtk::Label>()
+        .ok()?;
+    let excerpt = text.last_child()?.downcast::<gtk::Label>().ok()?;
+    Some((icon, name, path, excerpt))
 }
 
 fn file_entry(file: gio::File, info: gio::FileInfo) -> FileEntry {

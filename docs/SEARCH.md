@@ -8,6 +8,24 @@ click or double-click a result to open the file. Match options should include
 case-insensitive search, case-sensitive search, whole-word/partial matching, and
 optional regular expressions.
 
+## Current implementation
+
+The first search increment is implemented:
+
+- Recursive content search rooted at the current local folder
+- Case-sensitive, whole-word/partial, and regular-expression toggles
+- Text, Markdown, HTML, PDF, ODT, DOCX, XLSX, and legacy DOC extraction
+- Streamed result rows with file name, folder path, file type, and highlighted
+  match excerpt
+- Double-click opens a result in the default application
+- Background worker with progress, cancellation, size limits, binary skipping,
+  hidden-file handling, and byte-safe highlighting
+- Search helper failures are reported as status warnings
+
+Not yet implemented: search scope/type/date filters, Open Containing Folder,
+jump-to-match in a viewer, explicit Cancel button, configurable size limits, and
+the optional search index.
+
 ## DocSearchPro as a reference
 
 DocSearchPro demonstrates the useful extraction coverage:

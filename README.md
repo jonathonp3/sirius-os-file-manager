@@ -21,9 +21,12 @@ Early development. The initial 0.1 foundation currently provides:
 - Folder-first sorting option, hidden-file toggle, short timestamps, file type/size details
 - Double-click opens folders in Vela and files in the default application
 - Home, common XDG folders, and Trash sidebar shortcuts
+- Built-in recursive content search with case, whole-word/partial, and regex toggles
+- Clickable search results with file name, folder path, file type, and highlighted excerpts
+- Text/Markdown/HTML plus PDF, ODT, DOCX, XLSX, and legacy DOC extraction
 
-Tabs, icon view, file operations, search, device mounts, and full network
-operations are still planned.
+Tabs, icon view, file operations, filename-search filters, labels, device mounts,
+and full network operations are still planned.
 
 ## Product goals
 
@@ -154,6 +157,9 @@ gvfs-gphoto2
 gvfs-afc
 gvfs-nfs                # optional, for NFS locations
 libsecret
+poppler-utils           # optional, PDF content extraction
+antiword                # optional, legacy DOC extraction
+unzip                   # optional, ODT/DOCX/XLSX extraction
 ```
 
 GVfs protocol backends are used directly through GIO. Vela should not
