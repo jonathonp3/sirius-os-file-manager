@@ -1,0 +1,56 @@
+use std::path::PathBuf;
+
+use serde::{Deserialize, Serialize};
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Settings {
+    pub show_hidden: bool,
+    pub folders_first: bool,
+    pub icon_view: bool,
+    pub use_search_index: bool,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Self {
+            show_hidden: false,
+            folders_first: true,
+            icon_view: false,
+            use_search_index: false,
+        }
+    }
+}
+
+impl Settings {
+    pub fn load() -> Self {
+        let path = glib::user_config_dir().join("vela").join("settings.json");
+        std::fs::read_to_string(path)
+            .ok()
+            .and_then(|text| serde_json::from_str(&text).ok())
+            .unwrap_or_default()
+    }
+
+    pub fn save(&self) -> Result<(), String> {
+        let directory = glib::user_config_dir().join("vela");
+        std::fs::create_dir_all(&directory).map_err(|error| error.to_string())?;
+        let path: PathBuf = directory.join("settings.json");
+        let json = serde_json::to_string_pretty(self).map_err(|error| error.to_string())?;
+        std::fs::write(path, json).map_err(|error| error.to_string())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn defaults_and_serde_defaults_are_stable() {
+        let settings = Settings::default();
+        assert!(!settings.show_hidden);
+        assert!(settings.folders_first);
+        assert!(!settings.icon_view);
+        let parsed: Settings = serde_json::from_str("{}").unwrap();
+        assert!(parsed.folders_first);
+    }
+}

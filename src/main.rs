@@ -25,7 +25,9 @@ mod labels;
 use labels::{Labels, parse_label_text};
 mod connections;
 mod index;
+mod settings;
 use connections::ConnectionStore;
+use settings::Settings;
 
 thread_local! {
     static CURRENT_APP: RefCell<Option<Rc<AppState>>> = const { RefCell::new(None) };
@@ -162,6 +164,10 @@ struct AppState {
     tab_bar: gtk::Box,
     sidebar: gtk::ListBox,
     connections: RefCell<ConnectionStore>,
+    settings: RefCell<Settings>,
+    hidden_toggle: gtk::CheckButton,
+    folders_toggle: gtk::CheckButton,
+    icons_toggle: gtk::CheckButton,
     search_rx: RefCell<Option<Receiver<SearchEvent>>>,
     search_cancel: RefCell<Option<Arc<AtomicBool>>>,
 }
@@ -184,6 +190,7 @@ fn build_ui(application: &adw::Application) {
         .default_width(1100)
         .default_height(720)
         .build();
+    let settings = Settings::load();
 
     let header = adw::HeaderBar::new();
     let back_button = gtk::Button::from_icon_name("go-previous-symbolic");
@@ -205,8 +212,9 @@ fn build_ui(application: &adw::Application) {
     header.pack_start(&reload_button);
 
     let hidden_toggle = gtk::CheckButton::with_label("Show hidden files");
+    hidden_toggle.set_active(settings.show_hidden);
     let folders_toggle = gtk::CheckButton::with_label("Folders before files");
-    folders_toggle.set_active(true);
+    folders_toggle.set_active(settings.folders_first);
     let options_box = gtk::Box::new(gtk::Orientation::Vertical, 6);
     options_box.set_margin_top(10);
     options_box.set_margin_bottom(10);
@@ -215,6 +223,7 @@ fn build_ui(application: &adw::Application) {
     options_box.append(&hidden_toggle);
     options_box.append(&folders_toggle);
     let icons_toggle = gtk::CheckButton::with_label("Icon view");
+    icons_toggle.set_active(settings.icon_view);
     options_box.append(&icons_toggle);
     let labels_button = gtk::Button::with_label("Labels…");
     labels_button.set_tooltip_text(Some("Edit labels for the selected item"));
@@ -239,6 +248,8 @@ fn build_ui(application: &adw::Application) {
     file_menu.append(Some("Delete Permanently"), Some("win.delete-permanently"));
     file_menu.append(Some("Copy Path"), Some("win.copy-path"));
     file_menu.append(Some("Connect to Server…"), Some("win.connect-server"));
+    file_menu.append(Some("Settings…"), Some("win.settings"));
+    file_menu.append(Some("About Vela"), Some("win.about"));
     let file_menu_button = gtk::MenuButton::new();
     file_menu_button.set_icon_name("open-menu-symbolic");
     file_menu_button.set_tooltip_text(Some("File actions"));
@@ -310,7 +321,7 @@ fn build_ui(application: &adw::Application) {
     let file_view_stack = gtk::Stack::new();
     file_view_stack.add_named(&list_scroll, Some("list"));
     file_view_stack.add_named(&grid_scroll, Some("grid"));
-    file_view_stack.set_visible_child_name("list");
+    file_view_stack.set_visible_child_name(if settings.icon_view { "grid" } else { "list" });
     file_view_stack.set_hexpand(true);
     file_view_stack.set_vexpand(true);
 
@@ -387,6 +398,7 @@ fn build_ui(application: &adw::Application) {
     search_label.set_width_chars(10);
     search_label.set_tooltip_text(Some("Only include files with this label"));
     let search_use_index = gtk::CheckButton::with_label("Use index");
+    search_use_index.set_active(settings.use_search_index);
     search_use_index.set_tooltip_text(Some(
         "Use Vela's local index for whole-word, case-insensitive content searches",
     ));
@@ -509,8 +521,8 @@ fn build_ui(application: &adw::Application) {
         pending_selection: RefCell::new(None),
         history: RefCell::new(Vec::new()),
         history_index: Cell::new(0),
-        show_hidden: Cell::new(false),
-        folders_first: Cell::new(true),
+        show_hidden: Cell::new(settings.show_hidden),
+        folders_first: Cell::new(settings.folders_first),
         status: status.clone(),
         generation: Cell::new(0),
         stack: stack.clone(),
@@ -529,7 +541,7 @@ fn build_ui(application: &adw::Application) {
         search_scope,
         search_custom_root: RefCell::new(None),
         search_label: search_label.clone(),
-        search_use_index,
+        search_use_index: search_use_index.clone(),
         search_remote,
         search_query: RefCell::new(None),
         search_options: RefCell::new(None),
@@ -549,6 +561,10 @@ fn build_ui(application: &adw::Application) {
         tab_bar: tab_bar.clone(),
         sidebar: sidebar.clone(),
         connections: RefCell::new(connections),
+        settings: RefCell::new(settings),
+        hidden_toggle: hidden_toggle.clone(),
+        folders_toggle: folders_toggle.clone(),
+        icons_toggle: icons_toggle.clone(),
         search_rx: RefCell::new(None),
         search_cancel: RefCell::new(None),
     });
@@ -576,6 +592,8 @@ fn build_ui(application: &adw::Application) {
     add_state_action(&window, "connect-server", &state, |state| {
         state.connect_to_server_dialog()
     });
+    add_state_action(&window, "settings", &state, |state| state.show_settings());
+    add_state_action(&window, "about", &state, |state| state.show_about());
     application.set_accels_for_action("win.new-tab", &["<Control>t"]);
     application.set_accels_for_action("win.close-tab", &["<Control>w"]);
     application.set_accels_for_action("win.new-folder", &["<Control><Shift>n"]);
@@ -586,13 +604,24 @@ fn build_ui(application: &adw::Application) {
     application.set_accels_for_action("win.trash", &["Delete"]);
     application.set_accels_for_action("win.delete-permanently", &["<Shift>Delete"]);
     application.set_accels_for_action("win.copy-path", &["<Control><Shift>c"]);
+    application.set_accels_for_action("win.settings", &["<Control>comma"]);
 
     let weak = Rc::downgrade(&state);
     icons_toggle.connect_toggled(move |button| {
         if let Some(state) = weak.upgrade() {
+            let active = button.is_active();
             state
                 .file_view_stack
-                .set_visible_child_name(if button.is_active() { "grid" } else { "list" });
+                .set_visible_child_name(if active { "grid" } else { "list" });
+            state.settings.borrow_mut().icon_view = active;
+            state.save_settings();
+        }
+    });
+    let weak = Rc::downgrade(&state);
+    search_use_index.connect_toggled(move |button| {
+        if let Some(state) = weak.upgrade() {
+            state.settings.borrow_mut().use_search_index = button.is_active();
+            state.save_settings();
         }
     });
     let weak = Rc::downgrade(&state);
@@ -669,6 +698,8 @@ fn build_ui(application: &adw::Application) {
     hidden_toggle.connect_toggled(move |button| {
         if let Some(state) = weak.upgrade() {
             state.show_hidden.set(button.is_active());
+            state.settings.borrow_mut().show_hidden = button.is_active();
+            state.save_settings();
             state.reload_current();
         }
     });
@@ -676,6 +707,8 @@ fn build_ui(application: &adw::Application) {
     folders_toggle.connect_toggled(move |button| {
         if let Some(state) = weak.upgrade() {
             state.folders_first.set(button.is_active());
+            state.settings.borrow_mut().folders_first = button.is_active();
+            state.save_settings();
             state.reload_current();
         }
     });
@@ -1154,6 +1187,103 @@ impl AppState {
                 self.navigate_to(parent, true);
             }
         }
+    }
+
+    fn save_settings(&self) {
+        let _ = self.settings.borrow().save();
+    }
+
+    fn show_settings(self: &Rc<Self>) {
+        let preferences = adw::PreferencesWindow::new();
+        preferences.set_title(Some("Settings"));
+        preferences.set_transient_for(Some(&self.window));
+        preferences.set_modal(true);
+        if let Some(application) = self.window.application() {
+            preferences.set_application(Some(&application));
+        }
+
+        let page = adw::PreferencesPage::new();
+        page.set_title("General");
+        page.set_icon_name(Some("preferences-system-symbolic"));
+
+        let view_group = adw::PreferencesGroup::new();
+        view_group.set_title("View");
+        let hidden_row = adw::SwitchRow::new();
+        hidden_row.set_title("Show hidden files");
+        hidden_row.set_subtitle("Display dotfiles and hidden folders");
+        hidden_row.set_active(self.settings.borrow().show_hidden);
+        let weak = Rc::downgrade(self);
+        hidden_row.connect_active_notify(move |row| {
+            if let Some(state) = weak.upgrade() {
+                if state.hidden_toggle.is_active() != row.is_active() {
+                    state.hidden_toggle.set_active(row.is_active());
+                }
+            }
+        });
+        let folders_row = adw::SwitchRow::new();
+        folders_row.set_title("Folders before files");
+        folders_row.set_subtitle("Keep directories at the top of the list");
+        folders_row.set_active(self.settings.borrow().folders_first);
+        let weak = Rc::downgrade(self);
+        folders_row.connect_active_notify(move |row| {
+            if let Some(state) = weak.upgrade() {
+                if state.folders_toggle.is_active() != row.is_active() {
+                    state.folders_toggle.set_active(row.is_active());
+                }
+            }
+        });
+        let icons_row = adw::SwitchRow::new();
+        icons_row.set_title("Icon view");
+        icons_row.set_subtitle("Show files as a grid of icons");
+        icons_row.set_active(self.settings.borrow().icon_view);
+        let weak = Rc::downgrade(self);
+        icons_row.connect_active_notify(move |row| {
+            if let Some(state) = weak.upgrade() {
+                if state.icons_toggle.is_active() != row.is_active() {
+                    state.icons_toggle.set_active(row.is_active());
+                }
+            }
+        });
+        view_group.add(&hidden_row);
+        view_group.add(&folders_row);
+        view_group.add(&icons_row);
+
+        let search_group = adw::PreferencesGroup::new();
+        search_group.set_title("Search");
+        let index_row = adw::SwitchRow::new();
+        index_row.set_title("Use search index");
+        index_row.set_subtitle("Use Vela's local index for whole-word content searches");
+        index_row.set_active(self.settings.borrow().use_search_index);
+        let weak = Rc::downgrade(self);
+        index_row.connect_active_notify(move |row| {
+            if let Some(state) = weak.upgrade() {
+                if state.search_use_index.is_active() != row.is_active() {
+                    state.search_use_index.set_active(row.is_active());
+                }
+            }
+        });
+        search_group.add(&index_row);
+
+        page.add(&view_group);
+        page.add(&search_group);
+        preferences.add(&page);
+        preferences.present();
+    }
+
+    fn show_about(self: &Rc<Self>) {
+        let about = adw::AboutWindow::new();
+        about.set_application_icon("org.siriusos.Vela");
+        about.set_application_name("Vela");
+        about.set_developer_name("Sirius OS");
+        about.set_version(env!("CARGO_PKG_VERSION"));
+        about.set_comments("Native file manager for Sirius OS");
+        about.set_website("https://github.com/jonathonp3/sirius-os-file-manager");
+        about.set_license_type(gtk::License::MitX11);
+        about.set_transient_for(Some(&self.window));
+        if let Some(application) = self.window.application() {
+            about.set_application(Some(&application));
+        }
+        about.present();
     }
 
     fn connect_to_server_dialog(self: &Rc<Self>) {

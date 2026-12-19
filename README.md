@@ -21,6 +21,8 @@ Early development. The initial 0.1 foundation currently provides:
 - Tabs with per-tab navigate history, tab strip, New Tab (Ctrl+T), and Close Tab (Ctrl+W)
 - Detailed list and icon views sharing the same file model and multi-selection
 - AppImage packaging and GitHub latest-release workflow for Gearlever
+- Settings window for persisted hidden-file, folder-first, icon-view, and search-index defaults
+- About window with version, developer, website, and license information
 - Folder-first sorting option, hidden-file toggle, short timestamps, file type/size details
 - Double-click opens folders in Vela and files in the default application
 - Home, common XDG folders, Other Locations, Network, and Trash sidebar shortcuts

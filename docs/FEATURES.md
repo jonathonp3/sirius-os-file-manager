@@ -33,6 +33,8 @@ foundation.
 - [ ] Sidebar: Recent
 - [x] Sidebar: Other Locations and Network
 - [ ] Sidebar: bookmarks, mounted drives, and removable media
+- [x] Global persisted view and search settings
+- [x] Settings window and About dialog
 - [ ] Per-folder view preferences
 
 ### File actions
