@@ -1,0 +1,143 @@
+# Vela
+
+Vela is the native file manager for Sirius OS. It is a Rust + GTK4/libadwaita
+application built on GIO/GVfs, so local files, mounted volumes, devices, and
+remote network locations all use the same file model.
+
+The name is a southern constellation, continuing the star and constellation
+naming pattern used by Pictor, Sagitta, and the other Sirius applications.
+
+- App name: **Vela**
+- App ID: `org.siriusos.Vela`
+- Binary: `vela`
+- Repository: `sirius-os-file-manager`
+
+## Status
+
+Planning. This repository currently contains the product scope, feature
+roadmap, and networking design. Implementation has not started yet.
+
+## Product goals
+
+- Keep the familiar GNOME Files/Nautilus flow: location bar, sidebar, clean file
+  view, tabs, and keyboard-first navigation.
+- Treat local and network locations fairly: remote files should feel like files,
+  with clear mount state, progress, cancellation, and offline/error feedback.
+- Stay native and fast: GIO/GVfs for file access, GTK4/libadwaita for UI, and no
+  embedded browser runtime.
+- Make the first release predictable and safe before adding large optional
+  subsystems such as content indexing and Nextcloud.
+
+## Release plan
+
+### 0.1 — Nautilus essentials
+
+- Location bar, sidebar, icon view, detailed-list view, sorting, and icon sizing
+- Back, forward, up, reload, tabs, new tab/window, and open-with
+- Home, common folders, bookmarks, recent, trash, drives, and network locations
+- Open, copy, cut, paste, move, rename, new folder, trash, restore, and delete
+- Drag and drop, multi-selection, hidden files, copy path, and “Open terminal here”
+- File properties, previews, thumbnails, permissions, and metadata
+- Filename search with location/type filters
+- Mounted drives, removable media, MTP/camera devices, and basic Connect to Server
+- Operation queue with progress, cancellation, conflict resolution, and readable errors
+- Keyboard navigation, focus handling, screen-reader labels, and high-contrast support
+- GVfs-backed SFTP, SMB/CIFS, FTP, WebDAV, and NFS locations where the host
+  backends are installed
+
+### 0.2 — Network parity
+
+- Full **Other Locations** and **Network** views
+- Network discovery through GVfs network/DNS-SD/WS-Discovery backends
+- Connect to Server for SFTP, SMB, FTP, WebDAV/WebDAVS, and NFS
+- Saved connections and bookmarks, mount/unmount/eject, and offline banners
+- Credentials through the desktop secret service, never plain-text storage
+- Remote copy/move/delete with progress, cancellation, retry, and conflict prompts
+- Device support for MTP, cameras, and iPhone/AFC when the GVfs backends exist
+
+### 0.3 — Power features
+
+- Split view
+- Optional folder tree and preview/info side panels
+- Batch rename with conflict handling
+- Undo journal for supported operations
+- Custom context-menu actions
+- Optional per-repository Git status
+- Configurable shortcuts and per-folder view preferences
+
+### 0.4 — Search and labels
+
+- Content search in plain text and Markdown, then office documents
+- Match excerpts with highlighted terms and filename/path/type/date filters
+- Search progress, cancellation, and indexed/local-only search by default
+- User-defined file labels/tags and label filtering
+- Office extraction through adapters, with clear handling for unsupported formats
+
+### 0.5 — Optional Nextcloud
+
+- Add Nextcloud as a remote location without a desktop sync client
+- Browse, download, upload, and basic file management through WebDAV first
+- Mark remote files and show offline/connection requirements
+- Store Nextcloud credentials in the desktop secret service
+- Treat folders synced by the official Nextcloud client as normal local folders
+
+## Feature review
+
+The proposed feature list is strong and closely matches what users expect from
+Nautilus. The right change is mainly sequencing, not cutting features:
+
+1. Ship reliable local file operations, conflict handling, cancellation, and
+   GVfs mounting before split view, Git status, or content indexing.
+2. Build the full network layer on GIO/GVfs instead of implementing SMB, SFTP,
+   FTP, WebDAV, or NFS protocols in Vela itself.
+3. Use the desktop search index where available for content search; otherwise
+   add a local SQLite FTS index with extraction adapters. Do not block filename
+   search waiting for content indexing.
+4. Keep Nextcloud behind WebDAV first. OAuth/Nextcloud-specific APIs and local
+   sync-folder detection can follow after remote file management is reliable.
+5. Add explicit conflict handling for overwrite/skip/keep-both, cross-filesystem
+   moves, symlink policy, and operation retry.
+
+See [docs/FEATURES.md](docs/FEATURES.md) for the full checklist and
+[docs/NETWORKING.md](docs/NETWORKING.md) for Nautilus-style network behavior.
+
+## Technical direction
+
+- **UI:** GTK4 + libadwaita, `AdwToolbarView`, tabs, sidebar, `GtkColumnView` for
+  detailed lists, `GtkGridView` for icon view, and model-based filtering/sorting.
+- **File access:** `gio::File`, `GFileEnumerator`, `GFileInfo`, `GFileMonitor`,
+  `GVolumeMonitor`, `GMountOperation`, and GIO volume/mount APIs.
+- **Operations:** cancellable worker operations with conflict resolution,
+  progress reporting, and an explicit operation queue; never block the UI thread.
+- **Networking:** GVfs via GIO URI schemes; host-provided backends for remote
+  protocols and credential handling.
+- **Search:** filename search first; indexed content search later, ideally through
+  the desktop local-search service with a fallback indexer.
+- **Tags/preferences:** GVfs metadata where available and/or an app database
+  keyed by URI so per-folder settings survive restarts.
+- **Packaging:** AppImage, matching the other Sirius apps, with host GVfs/GTK
+  libraries documented as runtime dependencies.
+
+## Runtime dependencies (Fedora)
+
+Expected host stack:
+
+```text
+gtk4
+libadwaita
+gvfs
+gvfs-fuse
+gvfs-smb
+gvfs-mtp
+gvfs-gphoto2
+gvfs-afc
+gvfs-nfs                # optional, for NFS locations
+libsecret
+```
+
+GVfs protocol backends are used directly through GIO. Vela should not
+reimplement remote protocols.
+
+## License
+
+MIT. See [LICENSE](LICENSE).

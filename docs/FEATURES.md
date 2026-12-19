@@ -1,0 +1,126 @@
+# Vela feature checklist
+
+This is the working feature list. Items marked **0.1** are part of the first
+release target; later groups are intentionally after a reliable local/file-access
+foundation.
+
+## Nautilus essentials
+
+### Window and navigation
+
+- [ ] Simple default interface with location bar, sidebar, and uncluttered file view
+- [ ] Breadcrumb location bar plus editable/URI location entry
+- [ ] Back, forward, up, and reload
+- [ ] Tabs, new tab, close tab, and move tab
+- [ ] Open in new tab/window
+- [ ] Keyboard-first navigation and focus order
+- [ ] Clear empty-folder, loading, permission-denied, and offline states
+
+### Views and sidebar
+
+- [ ] Icon view with adjustable icon sizes
+- [ ] Detailed list view with sortable columns
+- [ ] Sorting by name, type, size, modified time, and permissions
+- [ ] Show/hide hidden files
+- [ ] Sidebar: Home, Desktop, Documents, Downloads, Music, Pictures, Videos, Recent, Trash
+- [ ] Sidebar: bookmarks, mounted drives, removable media, Other Locations, Network
+- [ ] Per-folder view preferences
+
+### File actions
+
+- [ ] Open and Open With
+- [ ] Copy, cut, paste, move, rename, new folder
+- [ ] Trash, restore from trash, and permanent delete with confirmation
+- [ ] Multi-selection, select all, invert selection
+- [ ] Drag and drop between folders, tabs, and split panes
+- [ ] Copy path and Open Terminal Here
+- [ ] File properties, permissions, ownership, and metadata
+- [ ] Thumbnails and previews for supported formats
+
+### Reliability
+
+- [ ] Operation queue with progress and cancellation
+- [ ] Overwrite/skip/keep-both conflict handling
+- [ ] Cross-filesystem move handling
+- [ ] Explicit symlink and permission policy
+- [ ] Retry and clear error messages
+- [ ] File monitoring and safe refresh during external changes
+- [ ] Async directory enumeration for large folders
+
+### Search
+
+- [ ] Filename search with location and file-type filters
+- [ ] Search progress and cancellation for long scans
+
+### Devices and mounts
+
+- [ ] Mount, unmount, and eject drives
+- [ ] Removable media handling
+- [ ] MTP, camera, and iPhone/AFC devices when GVfs backends are installed
+
+### Accessibility
+
+- [ ] Keyboard access to every primary action
+- [ ] Accessible names and descriptions
+- [ ] High-contrast support and visible focus
+- [ ] No interaction that depends only on color
+
+## Network locations and Nautilus parity
+
+- [ ] Other Locations view
+- [ ] Network view with discovered servers and shares
+- [ ] Connect to Server for SFTP, SMB/CIFS, FTP, WebDAV/WebDAVS, and NFS
+- [ ] Saved connections and remote bookmarks
+- [ ] Mount, unmount, and reconnect behavior
+- [ ] Credential prompts, anonymous/domain/user options, and secret-service storage
+- [ ] Remote indicators, offline state, timeout, and retry messages
+- [ ] Remote copy/move/delete with progress and cancellation
+- [ ] MTP/camera/iPhone devices as sidebar locations
+- [ ] URI schemes handled through GIO/GVfs, not custom protocol stacks
+
+See [NETWORKING.md](NETWORKING.md) for the protocol matrix and implementation
+requirements.
+
+## Power features
+
+- [ ] Split view
+- [ ] Folder tree panel
+- [ ] Preview/info panel
+- [ ] Batch rename with conflict handling
+- [ ] Undo journal for supported file operations
+- [ ] Custom context-menu actions, including Open Terminal Here
+- [ ] Optional per-folder Git status indicators
+- [ ] Configurable shortcuts
+- [ ] Per-folder view preferences
+
+## Content search and labels
+
+- [ ] Search inside plain-text and Markdown files
+- [ ] Search inside office documents: `.docx`, `.odt`, `.xlsx`
+- [ ] Result rows with filename, folder path, file type, and highlighted excerpt
+- [ ] Open results; jump to the match where the viewer/format supports it
+- [ ] User-defined file labels/tags
+- [ ] Filter by location, file type, date, and label
+- [ ] Search progress and cancellation
+- [ ] Local-only indexing by default; remote content search explicitly opt-in
+
+Design note: prefer the host's local search index when it is available. A
+self-contained fallback can use SQLite FTS5 with format-specific text extraction,
+but that should not delay filename search.
+
+## Nextcloud
+
+- [ ] Connect to a Nextcloud server without desktop sync
+- [ ] Show the connection in the sidebar as a remote location
+- [ ] Browse, download, upload, and basic remote file management (WebDAV first)
+- [ ] Mark remote files and explain network/offline requirements
+- [ ] Store credentials in the desktop secret service
+- [ ] Treat locally synced Nextcloud folders as ordinary local folders
+- [ ] Optional application-password/login-flow support later
+
+## Explicit non-goals for the first release
+
+- Content indexing and office-document extraction
+- Nextcloud-specific APIs, sync, or conflict resolution
+- Batch rename, Git integration, custom actions, and split view
+- A new network protocol implementation
