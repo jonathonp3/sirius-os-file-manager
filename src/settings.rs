@@ -12,6 +12,8 @@ pub struct Settings {
     pub theme_path: Option<String>,
     pub icon_zoom: usize,
     pub list_zoom: usize,
+    pub window_width: Option<i32>,
+    pub window_height: Option<i32>,
 }
 
 impl Default for Settings {
@@ -24,6 +26,8 @@ impl Default for Settings {
             theme_path: None,
             icon_zoom: 3,
             list_zoom: 2,
+            window_width: None,
+            window_height: None,
         }
     }
 }
@@ -59,6 +63,8 @@ mod tests {
         assert!(settings.theme_path.is_none());
         assert_eq!(settings.icon_zoom, 3);
         assert_eq!(settings.list_zoom, 2);
+        assert!(settings.window_width.is_none());
+        assert!(settings.window_height.is_none());
         let parsed: Settings = serde_json::from_str("{}").unwrap();
         assert!(parsed.folders_first);
     }

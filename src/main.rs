@@ -227,13 +227,13 @@ fn main() -> glib::ExitCode {
 }
 
 fn build_ui(application: &adw::Application) {
+    let settings = Settings::load();
     let window = adw::ApplicationWindow::builder()
         .application(application)
         .title("Vela")
-        .default_width(1100)
-        .default_height(720)
+        .default_width(settings.window_width.unwrap_or(1100))
+        .default_height(settings.window_height.unwrap_or(720))
         .build();
-    let settings = Settings::load();
     let theme_provider = gtk::CssProvider::new();
     if let Some(path) = settings.theme_path.as_deref() {
         if std::path::Path::new(path).is_file() {
@@ -276,6 +276,7 @@ fn build_ui(application: &adw::Application) {
     header.pack_start(&reload_button);
 
     let hidden_toggle = gtk::CheckButton::with_label("Show hidden files");
+    hidden_toggle.set_tooltip_text(Some("Show hidden files (Ctrl+H)"));
     hidden_toggle.set_active(settings.show_hidden);
     let folders_toggle = gtk::CheckButton::with_label("Folders before files");
     folders_toggle.set_active(settings.folders_first);
@@ -1044,6 +1045,13 @@ fn build_ui(application: &adw::Application) {
             return glib::Propagation::Proceed;
         }
         let handled = match key {
+            gtk::gdk::Key::h | gtk::gdk::Key::H => {
+                if let Some(state) = weak.upgrade() {
+                    let active = !state.hidden_toggle.is_active();
+                    state.hidden_toggle.set_active(active);
+                }
+                true
+            }
             gtk::gdk::Key::minus | gtk::gdk::Key::KP_Subtract => {
                 if let Some(state) = weak.upgrade() {
                     state.zoom_out();
@@ -1071,6 +1079,22 @@ fn build_ui(application: &adw::Application) {
         }
     });
     window.add_controller(key_controller);
+
+    let weak = Rc::downgrade(&state);
+    window.connect_close_request(move |window| {
+        if let Some(state) = weak.upgrade() {
+            let width = window.width();
+            let height = window.height();
+            if width > 0 && height > 0 {
+                let mut settings = state.settings.borrow_mut();
+                settings.window_width = Some(width);
+                settings.window_height = Some(height);
+                drop(settings);
+                state.save_settings();
+            }
+        }
+        glib::Propagation::Proceed
+    });
 
     CURRENT_APP.with(|slot| *slot.borrow_mut() = Some(state.clone()));
     window.present();
@@ -2737,7 +2761,7 @@ impl AppState {
         name_entry.set_hexpand(true);
         let method =
             gtk::DropDown::from_strings(&["TAR (tar.xz)", "Zip", "Encrypted Zip (password)"]);
-        method.set_selected(1);
+        method.set_selected(0);
         let password = gtk::Entry::new();
         password.set_visibility(false);
         password.set_placeholder_text(Some("Password"));

@@ -33,7 +33,8 @@ Early development. The initial 0.1 foundation currently provides:
 - Settings window for persisted hidden-file, folder-first, icon-view, and search-index defaults
 - About window with version, developer, website, and license information
 - Optional custom CSS theme file picker in Settings
-- Folder-first sorting option, hidden-file toggle, short timestamps, file type/size details
+- Folder-first sorting option, hidden-file toggle with Ctrl+H, short timestamps, file type/size details
+- Remembers window size across launches
 - Double-click opens folders in Vela and files in the default application
 - Home, common XDG folders, Other Locations, Network, and Trash sidebar shortcuts
 - Connect to Server with protocol, server/IP, username, port, and path fields for SFTP, SMB/CIFS, FTP, WebDAV/WebDAVS, NFS, and Nextcloud
@@ -46,7 +47,7 @@ Early development. The initial 0.1 foundation currently provides:
 - Local file actions: New Folder, Rename, Copy, Cut, Paste, Trash, permanent delete, Copy Path
 - Multi-selection with keyboard shortcuts for common file actions
 - Queued copy/move operations with progress, cancellation, and skip/replace/keep-both conflict handling
-- Context-menu Compress dialog with archive name, TAR (tar.xz), ZIP, or encrypted ZIP, password confirmation, and a background status dialog
+- Context-menu Compress dialog with archive name, TAR (tar.xz) by default, ZIP, or encrypted ZIP, password confirmation, and a background status dialog
 - Built-in recursive content search with case, whole-word/partial, and regex toggles
 - File-content or file-name search mode with file-type/date filters, preset/custom location scope, and size limit
 - Clickable search results with file name, folder path, file type, and highlighted excerpts

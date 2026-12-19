@@ -21,6 +21,9 @@
   </categories>
   <url type="homepage">https://github.com/jonathonp3/sirius-os-file-manager</url>
   <releases>
+    <release version="0.1.20" date="2026-12-20">
+      <description><p>Add Ctrl+H for showing hidden files, make TAR (tar.xz) the default compression method, and remember the Vela window size across launches.</p></description>
+    </release>
     <release version="0.1.19" date="2026-12-19">
       <description><p>Make Ctrl+-/Ctrl+=/Ctrl+0 zoom the active view: icon view and list view now have separate persisted zoom levels, with list icons adjustable up to 96px.</p></description>
     </release>
