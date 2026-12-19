@@ -368,7 +368,7 @@ fn build_ui(application: &adw::Application) {
     sidebar_scroll.set_overlay_scrolling(false);
     sidebar_scroll.set_policy(gtk::PolicyType::Never, gtk::PolicyType::Always);
     sidebar_scroll.set_child(Some(&sidebar));
-    sidebar_scroll.set_size_request(205, -1);
+    sidebar_scroll.set_size_request(120, -1);
 
     let store = gio::ListStore::new::<BoxedAnyObject>();
     let selection = gtk::MultiSelection::new(Some(store.clone()));
@@ -524,8 +524,8 @@ fn build_ui(application: &adw::Application) {
     paned.set_start_child(Some(&sidebar_scroll));
     paned.set_end_child(Some(&stack));
     paned.set_position(220);
-    paned.set_resize_start_child(false);
-    paned.set_shrink_start_child(false);
+    paned.set_resize_start_child(true);
+    paned.set_shrink_start_child(true);
     paned.set_vexpand(true);
 
     let tab_bar = gtk::Box::new(gtk::Orientation::Horizontal, 2);
@@ -4252,6 +4252,9 @@ fn place_row(place: &Place) -> gtk::ListBoxRow {
     let icon = gtk::Image::from_icon_name(&place.icon);
     let label = gtk::Label::new(Some(&place.label));
     label.set_xalign(0.0);
+    label.set_hexpand(true);
+    label.set_ellipsize(gtk::pango::EllipsizeMode::End);
+    label.set_tooltip_text(Some(&place.label));
     row_box.append(&icon);
     row_box.append(&label);
     row.set_child(Some(&row_box));
