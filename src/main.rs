@@ -1,5 +1,6 @@
 use std::cell::{Cell, RefCell};
 use std::collections::VecDeque;
+use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -106,6 +107,12 @@ struct BrowserTab {
     title: String,
     history: Vec<String>,
     history_index: usize,
+}
+
+#[derive(Clone, Copy)]
+enum ArchiveKind {
+    Zip,
+    TarXz,
 }
 
 struct AppState {
@@ -609,6 +616,23 @@ fn build_ui(application: &adw::Application) {
     });
     add_state_action(&window, "settings", &state, |state| state.show_settings());
     add_state_action(&window, "about", &state, |state| state.show_about());
+    add_state_action(&window, "open", &state, |state| state.open_selected());
+    add_state_action(&window, "move-to", &state, |state| {
+        state.choose_transfer_destination(true)
+    });
+    add_state_action(&window, "copy-to", &state, |state| {
+        state.choose_transfer_destination(false)
+    });
+    add_state_action(&window, "compress-zip", &state, |state| {
+        state.compress_selected(ArchiveKind::Zip)
+    });
+    add_state_action(&window, "compress-xz", &state, |state| {
+        state.compress_selected(ArchiveKind::TarXz)
+    });
+    add_state_action(&window, "email", &state, |state| state.email_selected());
+    add_state_action(&window, "properties", &state, |state| {
+        state.show_selected_properties()
+    });
     application.set_accels_for_action("win.new-tab", &["<Control>t"]);
     application.set_accels_for_action("win.close-tab", &["<Control>w"]);
     application.set_accels_for_action("win.new-folder", &["<Control><Shift>n"]);
@@ -2022,6 +2046,216 @@ impl AppState {
         ));
     }
 
+    fn open_selected(self: &Rc<Self>) {
+        let entries = self.selected_file_entries();
+        if entries.is_empty() {
+            self.status.set_text("Select items to open");
+            return;
+        }
+        for entry in entries {
+            self.open_entry(entry);
+        }
+    }
+
+    fn show_file_context_menu(self: &Rc<Self>, parent: &gtk::Widget, x: f64, y: f64) {
+        let menu = file_context_menu();
+        let popover = gtk::PopoverMenu::from_model(Some(&menu));
+        popover.set_has_arrow(false);
+        popover.set_parent(parent);
+        popover.set_pointing_to(Some(&gtk::gdk::Rectangle::new(x as i32, y as i32, 1, 1)));
+        popover.connect_closed(|popover| {
+            popover.unparent();
+        });
+        popover.popup();
+    }
+
+    fn choose_transfer_destination(self: &Rc<Self>, cut: bool) {
+        let items = self.selected_uris();
+        if items.is_empty() {
+            self.status.set_text("Select items first");
+            return;
+        }
+        let dialog = gtk::FileDialog::new();
+        dialog.set_title(if cut { "Move To" } else { "Copy To" });
+        dialog.set_modal(true);
+        let window = self.window.clone();
+        let weak = Rc::downgrade(self);
+        glib::spawn_future_local(async move {
+            if let Ok(destination) = dialog.select_folder_future(Some(&window)).await {
+                if let Some(state) = weak.upgrade() {
+                    state.begin_operation(items, destination, cut);
+                }
+            }
+        });
+    }
+
+    fn compress_selected(self: &Rc<Self>, kind: ArchiveKind) {
+        let entries = self.selected_file_entries();
+        if entries.is_empty() {
+            self.status.set_text("Select items to compress");
+            return;
+        }
+        let Some(folder_file) = self.current_file.borrow().clone() else {
+            return;
+        };
+        let Some(folder) = folder_file.path() else {
+            self.status
+                .set_text("Compress is available for local items only");
+            return;
+        };
+        let mut names = Vec::new();
+        let mut first_stem: Option<String> = None;
+        for entry in entries {
+            let Some(path) = entry.file.path() else {
+                self.status
+                    .set_text("Compress is available for local items only");
+                return;
+            };
+            let Some(name) = path.file_name() else {
+                continue;
+            };
+            names.push(name.to_string_lossy().to_string());
+            if first_stem.is_none() {
+                first_stem = path
+                    .file_stem()
+                    .map(|stem| stem.to_string_lossy().to_string());
+            }
+        }
+        if names.is_empty() {
+            self.status.set_text("Nothing to compress");
+            return;
+        }
+        let base = if names.len() == 1 {
+            first_stem.unwrap_or_else(|| "Archive".to_string())
+        } else {
+            "Archive".to_string()
+        };
+        let (extension, command_name) = match kind {
+            ArchiveKind::Zip => (".zip", "zip"),
+            ArchiveKind::TarXz => (".tar.xz", "tar"),
+        };
+        let archive = unique_archive_path(&folder, &base, extension);
+        self.status.set_text("Compressing…");
+        let result = match kind {
+            ArchiveKind::Zip => std::process::Command::new("zip")
+                .arg("-r")
+                .arg(&archive)
+                .arg("--")
+                .args(&names)
+                .current_dir(&folder)
+                .output(),
+            ArchiveKind::TarXz => std::process::Command::new("tar")
+                .arg("-cJf")
+                .arg(&archive)
+                .arg("--")
+                .args(&names)
+                .current_dir(&folder)
+                .output(),
+        };
+        match result {
+            Ok(output) if output.status.success() => {
+                self.status.set_text(&format!(
+                    "Created {}",
+                    archive
+                        .file_name()
+                        .map(|name| name.to_string_lossy().to_string())
+                        .unwrap_or_else(|| "archive".to_string())
+                ));
+                self.reload_current();
+            }
+            Ok(output) => {
+                let error = String::from_utf8_lossy(&output.stderr);
+                self.status.set_text(&format!(
+                    "Could not create archive: {}",
+                    error.trim().lines().next().unwrap_or(command_name)
+                ));
+            }
+            Err(error) => {
+                self.status
+                    .set_text(&format!("Could not create archive: {error}"));
+            }
+        }
+    }
+
+    fn email_selected(&self) {
+        let entries = self.selected_file_entries();
+        if entries.is_empty() {
+            self.status.set_text("Select files to email");
+            return;
+        }
+        let mut command = std::process::Command::new("xdg-email");
+        for entry in &entries {
+            let Some(path) = entry.file.path() else {
+                self.status
+                    .set_text("Email is available for local files only");
+                return;
+            };
+            command.arg("--attach").arg(path);
+        }
+        match command.spawn() {
+            Ok(_) => self.status.set_text("Opening email composer…"),
+            Err(error) => self
+                .status
+                .set_text(&format!("Could not open email composer: {error}")),
+        }
+    }
+
+    fn show_selected_properties(self: &Rc<Self>) {
+        let selected = self.selected_file_entries();
+        if selected.is_empty() {
+            self.status.set_text("Select items to inspect");
+            return;
+        }
+        let location = self
+            .current_file
+            .borrow()
+            .as_ref()
+            .map(|file| {
+                file.path()
+                    .map(|path| path.display().to_string())
+                    .unwrap_or_else(|| file.uri().to_string())
+            })
+            .unwrap_or_default();
+        let dialog = adw::MessageDialog::new(Some(&self.window), Some("Properties"), None);
+        let grid = gtk::Grid::new();
+        grid.set_column_spacing(12);
+        grid.set_row_spacing(6);
+        let mut row = 0;
+        if selected.len() == 1 {
+            let entry = &selected[0];
+            property_row(&grid, row, "Name", &entry.name);
+            row += 1;
+            property_row(&grid, row, "Location", &location);
+            row += 1;
+            property_row(&grid, row, "Details", &entry.detail);
+            row += 1;
+            if let Some(path) = entry.file.path() {
+                if let Ok(metadata) = std::fs::metadata(&path) {
+                    let mode = metadata.permissions().mode() & 0o777;
+                    property_row(&grid, row, "Permissions", &format!("{mode:o}"));
+                    row += 1;
+                }
+            }
+            property_row(&grid, row, "URI", &entry.file.uri());
+        } else {
+            property_row(&grid, row, "Items", &selected.len().to_string());
+            row += 1;
+            property_row(&grid, row, "Location", &location);
+            row += 1;
+            let names = selected
+                .iter()
+                .take(8)
+                .map(|entry| entry.name.clone())
+                .collect::<Vec<_>>()
+                .join("\n");
+            property_row(&grid, row, "Selection", &names);
+        }
+        dialog.set_extra_child(Some(&grid));
+        dialog.add_response("close", "Close");
+        dialog.set_close_response("close");
+        dialog.present();
+    }
+
     fn paste_clipboard(self: &Rc<Self>) {
         let Some(destination) = self.current_file.borrow().clone() else {
             self.status.set_text("No destination folder");
@@ -2031,25 +2265,27 @@ impl AppState {
             self.status.set_text("Nothing to paste");
             return;
         };
-        if clipboard.items.is_empty() {
-            self.status.set_text("Nothing to paste");
+        self.begin_operation(clipboard.items, destination, clipboard.cut);
+    }
+
+    fn begin_operation(self: &Rc<Self>, items: Vec<String>, destination: gio::File, cut: bool) {
+        if items.is_empty() {
+            self.status.set_text("No items selected");
             return;
         }
         let all_local = destination.path().is_some()
-            && clipboard
-                .items
+            && items
                 .iter()
                 .all(|uri| gio::File::for_uri(uri).path().is_some());
         if all_local {
-            let sources: Vec<PathBuf> = clipboard
-                .items
+            let sources: Vec<PathBuf> = items
                 .iter()
                 .filter_map(|uri| gio::File::for_uri(uri).path())
                 .collect();
             let request = OperationRequest {
                 sources,
                 destination: destination.path().unwrap_or_default(),
-                cut: clipboard.cut,
+                cut,
                 policy: ConflictPolicy::KeepBoth,
             };
             let has_conflicts = operation_has_conflicts(&request);
@@ -2061,9 +2297,9 @@ impl AppState {
             }
         } else {
             let request = RemoteOperationRequest {
-                sources: clipboard.items,
+                sources: items,
                 destination: destination.uri().to_string(),
-                cut: clipboard.cut,
+                cut,
                 policy: ConflictPolicy::KeepBoth,
             };
             if remote_operation_has_conflicts(&request) {
@@ -2469,6 +2705,72 @@ fn add_state_action<F>(
     window.add_action(&action);
 }
 
+fn property_row(grid: &gtk::Grid, row: i32, key: &str, value: &str) {
+    let key_label = gtk::Label::new(Some(key));
+    key_label.set_xalign(0.0);
+    key_label.add_css_class("dim-label");
+    let value_label = gtk::Label::new(Some(value));
+    value_label.set_xalign(0.0);
+    value_label.set_selectable(true);
+    value_label.set_wrap(true);
+    value_label.set_max_width_chars(60);
+    grid.attach(&key_label, 0, row, 1, 1);
+    grid.attach(&value_label, 1, row, 1, 1);
+}
+
+fn unique_archive_path(directory: &std::path::Path, base: &str, extension: &str) -> PathBuf {
+    let candidate = directory.join(format!("{base}{extension}"));
+    if !candidate.exists() {
+        return candidate;
+    }
+    for index in 1.. {
+        let candidate = directory.join(format!("{base} ({index}){extension}"));
+        if !candidate.exists() {
+            return candidate;
+        }
+    }
+    unreachable!()
+}
+
+fn file_context_menu() -> gio::Menu {
+    let menu = gio::Menu::new();
+    let section = gio::Menu::new();
+    section.append(Some("Open"), Some("win.open"));
+    section.append(Some("Cut"), Some("win.cut"));
+    section.append(Some("Copy"), Some("win.copy"));
+    section.append(Some("Move to…"), Some("win.move-to"));
+    section.append(Some("Copy to…"), Some("win.copy-to"));
+    section.append(Some("Rename…"), Some("win.rename"));
+    let compress = gio::Menu::new();
+    compress.append(Some("Compress to ZIP"), Some("win.compress-zip"));
+    compress.append(Some("Compress to XZ"), Some("win.compress-xz"));
+    section.append_submenu(Some("Compress"), &compress);
+    section.append(Some("Email"), Some("win.email"));
+    section.append(Some("Move to Trash"), Some("win.trash"));
+    section.append(Some("Delete Permanently"), Some("win.delete-permanently"));
+    section.append(Some("Properties"), Some("win.properties"));
+    menu.append_section(None, &section);
+    menu
+}
+
+fn attach_file_context_menu(row: &gtk::Box, list_item: &gtk::ListItem) {
+    let gesture = gtk::GestureClick::new();
+    gesture.set_button(gtk::gdk::BUTTON_SECONDARY);
+    let list_item = list_item.clone();
+    let popover_parent = row.clone();
+    gesture.connect_pressed(move |_, _, x, y| {
+        let Some(state) = CURRENT_APP.with(|slot| slot.borrow().clone()) else {
+            return;
+        };
+        let position = list_item.position();
+        if !state.file_selection.is_selected(position) {
+            state.file_selection.select_item(position, true);
+        }
+        state.show_file_context_menu(popover_parent.upcast_ref::<gtk::Widget>(), x, y);
+    });
+    row.add_controller(gesture);
+}
+
 fn file_list_factory() -> gtk::SignalListItemFactory {
     let factory = gtk::SignalListItemFactory::new();
     factory.connect_setup(|_, list_item| {
@@ -2497,6 +2799,7 @@ fn file_list_factory() -> gtk::SignalListItemFactory {
         row.append(&text);
         list_item.set_child(Some(&row));
         list_item.set_activatable(true);
+        attach_file_context_menu(&row, list_item);
     });
     factory.connect_bind(|_, list_item| {
         let Some(list_item) = list_item.downcast_ref::<gtk::ListItem>() else {
@@ -2549,6 +2852,7 @@ fn icon_grid_factory() -> gtk::SignalListItemFactory {
         row.append(&name);
         list_item.set_child(Some(&row));
         list_item.set_activatable(true);
+        attach_file_context_menu(&row, list_item);
     });
     factory.connect_bind(|_, list_item| {
         let Some(list_item) = list_item.downcast_ref::<gtk::ListItem>() else {

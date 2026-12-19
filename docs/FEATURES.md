@@ -40,7 +40,8 @@ foundation.
 
 ### File actions
 
-- [ ] Open and Open With
+- [x] Open
+- [ ] Open With
 - [x] Copy, cut, paste, move, rename, and new folder (local)
 - [x] Trash and permanent delete with confirmation
 - [ ] Restore from trash
@@ -48,10 +49,12 @@ foundation.
 - [ ] Permanent-delete default preference toggle
 - [x] Multi-selection
 - [ ] Select all and invert selection
+- [x] Right-click context menu for file/folder actions
 - [ ] Drag and drop between folders, tabs, and split panes
 - [x] Copy Path
 - [ ] Open Terminal Here
-- [ ] File properties, permissions, ownership, and metadata
+- [x] Basic Properties dialog with name, location, details, permissions, and URI
+- [ ] Full ownership and extended metadata
 - [ ] Thumbnails and previews for supported formats
 
 ### Reliability

@@ -21,6 +21,7 @@ Early development. The initial 0.1 foundation currently provides:
 - Tabs with per-tab navigate history, tab strip, New Tab (Ctrl+T), and Close Tab (Ctrl+W)
 - Detailed list and icon views sharing the same file model and multi-selection
 - AppImage packaging and GitHub latest-release workflow for Gearlever
+- Nautilus-style right-click file menu: Open, Cut, Copy, Move to, Copy to, Rename, Compress ZIP/XZ, Email, Trash, Delete Permanently, and Properties
 - Settings window for persisted hidden-file, folder-first, icon-view, and search-index defaults
 - About window with version, developer, website, and license information
 - Optional custom CSS theme file picker in Settings
@@ -182,6 +183,9 @@ libsecret
 poppler-utils           # optional, PDF content extraction
 antiword                # optional, legacy DOC extraction
 unzip                   # optional, ODT/DOCX/XLSX extraction
+zip                     # optional, context-menu ZIP compression
+xz                      # optional, context-menu XZ compression
+xdg-utils               # optional, context-menu email composer
 ```
 
 GVfs protocol backends are used directly through GIO. Vela should not

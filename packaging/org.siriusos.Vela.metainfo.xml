@@ -21,6 +21,9 @@
   </categories>
   <url type="homepage">https://github.com/jonathonp3/sirius-os-file-manager</url>
   <releases>
+    <release version="0.1.6" date="2026-12-19">
+      <description><p>Add a Nautilus-style right-click file context menu with Open, Cut, Copy, Move to, Copy to, Rename, Compress ZIP/XZ, Email, Move to Trash, Delete Permanently, and Properties.</p></description>
+    </release>
     <release version="0.1.5" date="2026-12-19">
       <description><p>Add a custom CSS theme file picker to Settings, with immediate application and a reset-to-system option.</p></description>
     </release>
