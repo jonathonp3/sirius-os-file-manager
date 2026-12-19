@@ -74,6 +74,8 @@ roadmap, and networking design. Implementation has not started yet.
 ### 0.4 — Search and labels
 
 - Content search in plain text and Markdown, then office documents
+- Search match options: case-insensitive default, case-sensitive,
+  whole-word/partial, and optional regular expressions
 - Match excerpts with highlighted terms and filename/path/type/date filters
 - Search progress, cancellation, and indexed/local-only search by default
 - User-defined file labels/tags and label filtering
@@ -109,7 +111,8 @@ Nautilus. The right change is mainly sequencing, not cutting features:
    home list.
 
 See [docs/FEATURES.md](docs/FEATURES.md) for the full checklist and
-[docs/NETWORKING.md](docs/NETWORKING.md) for Nautilus-style network behavior.
+[docs/NETWORKING.md](docs/NETWORKING.md) for Nautilus-style network behavior
+and [docs/SEARCH.md](docs/SEARCH.md) for the content-search design.
 
 ## Technical direction
 

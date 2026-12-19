@@ -56,6 +56,7 @@ foundation.
 ### Search
 
 - [ ] Filename search with location and file-type filters
+- [ ] Content search with case-sensitive, whole-word/partial, and regex options
 - [ ] Search progress and cancellation for long scans
 
 ### Devices and mounts
@@ -121,6 +122,7 @@ requirements.
 - [ ] Search inside office documents: `.docx`, `.odt`, `.xlsx`
 - [ ] Result rows with filename, folder path, file type, and highlighted excerpt
 - [ ] Open results; jump to the match where the viewer/format supports it
+- [ ] Built-in search engine; no shelling out to `find`/`grep` per query
 - [ ] User-defined file labels/tags
 - [ ] Filter by location, file type, date, and label
 - [ ] Search progress and cancellation
@@ -129,6 +131,9 @@ requirements.
 Design note: prefer the host's local search index when it is available. A
 self-contained fallback can use SQLite FTS5 with format-specific text extraction,
 but that should not delay filename search.
+
+See [SEARCH.md](SEARCH.md) for the DocSearchPro comparison, extraction adapters,
+result model, and integration plan.
 
 ## Nextcloud
 
