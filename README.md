@@ -23,6 +23,7 @@ Early development. The initial 0.1 foundation currently provides:
 - AppImage packaging and GitHub latest-release workflow for Gearlever
 - Nautilus-style right-click file menu: Open, Cut, Copy, Move to, Copy to, Rename, Compress ZIP, Email, Trash, Delete Permanently, and Properties
 - Empty-space right-click menu: New Folder, new .txt/.md/.odt documents, Open With, Open in Console, Paste, and Select All
+- Empty-space left-click clears the current file selection
 - Ctrl+Z undo for local copy, move, rename, new-folder, new-document, and compress operations
 - Settings window for persisted hidden-file, folder-first, icon-view, and search-index defaults
 - About window with version, developer, website, and license information
@@ -37,7 +38,7 @@ Early development. The initial 0.1 foundation currently provides:
 - Local file actions: New Folder, Rename, Copy, Cut, Paste, Trash, permanent delete, Copy Path
 - Multi-selection with keyboard shortcuts for common file actions
 - Queued copy/move operations with progress, cancellation, and skip/replace/keep-both conflict handling
-- Background ZIP compression with a live status dialog
+- Context-menu Compress dialog with archive name, TAR (tar.xz), ZIP, or encrypted ZIP, password confirmation, and a background status dialog
 - Built-in recursive content search with case, whole-word/partial, and regex toggles
 - File-content or file-name search mode with file-type/date filters, preset/custom location scope, and size limit
 - Clickable search results with file name, folder path, file type, and highlighted excerpts

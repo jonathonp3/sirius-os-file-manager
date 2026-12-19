@@ -52,6 +52,7 @@ foundation.
 - [x] Right-click context menu for file/folder actions
 - [x] Empty-space context menu with new folder/document, open with, console, paste, and select all
 - [x] Ctrl+Z undo for local copy, move, rename, new folder, new document, and compression
+- [x] Compression dialog with archive name, TAR/ZIP/encrypted ZIP methods, and password confirmation
 - [ ] Drag and drop between folders, tabs, and split panes
 - [x] Copy Path
 - [ ] Open Terminal Here

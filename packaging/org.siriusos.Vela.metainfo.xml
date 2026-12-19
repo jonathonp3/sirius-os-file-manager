@@ -21,6 +21,9 @@
   </categories>
   <url type="homepage">https://github.com/jonathonp3/sirius-os-file-manager</url>
   <releases>
+    <release version="0.1.10" date="2026-12-19">
+      <description><p>Add a compression setup dialog with archive name, TAR (tar.xz), ZIP, and encrypted ZIP choices, plus password confirmation and a background status dialog. Fix empty-space clicks to clear selection and open the empty-space menu reliably.</p></description>
+    </release>
     <release version="0.1.9" date="2026-12-19">
       <description><p>Add an empty-space right-click menu with New Folder, new txt/md/odt documents, Open With, Open in Console, Paste, and Select All. Add Ctrl+A and Ctrl+Alt+T shortcuts.</p></description>
     </release>

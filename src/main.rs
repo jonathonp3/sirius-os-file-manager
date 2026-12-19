@@ -117,6 +117,22 @@ enum NewDocumentKind {
     Odt,
 }
 
+#[derive(Clone, Copy)]
+enum CompressionMethod {
+    TarXz,
+    Zip,
+    EncryptedZip,
+}
+
+impl CompressionMethod {
+    fn extension(self) -> &'static str {
+        match self {
+            CompressionMethod::TarXz => ".tar.xz",
+            CompressionMethod::Zip | CompressionMethod::EncryptedZip => ".zip",
+        }
+    }
+}
+
 #[derive(Clone, Debug)]
 enum UndoEntry {
     Copy { paths: Vec<PathBuf> },
@@ -2524,16 +2540,126 @@ impl AppState {
             self.status.set_text("Nothing to compress");
             return;
         }
-        let base = if names.len() == 1 {
+        let default_base = if names.len() == 1 {
             first_stem.unwrap_or_else(|| "Archive".to_string())
         } else {
             "Archive".to_string()
         };
-        let archive = unique_archive_path(&folder, &base, ".zip");
+
+        let dialog = adw::MessageDialog::new(
+            Some(&self.window),
+            Some("Compress Files or Folder"),
+            Some("Choose an archive name and compression method."),
+        );
+        let grid = gtk::Grid::new();
+        grid.set_column_spacing(10);
+        grid.set_row_spacing(8);
+        let name_entry = gtk::Entry::new();
+        name_entry.set_text(&default_base);
+        name_entry.set_hexpand(true);
+        let method =
+            gtk::DropDown::from_strings(&["TAR (tar.xz)", "Zip", "Encrypted Zip (password)"]);
+        method.set_selected(1);
+        let password = gtk::Entry::new();
+        password.set_visibility(false);
+        password.set_placeholder_text(Some("Password"));
+        password.set_sensitive(false);
+        let confirm = gtk::Entry::new();
+        confirm.set_visibility(false);
+        confirm.set_placeholder_text(Some("Confirm password"));
+        confirm.set_sensitive(false);
+        let error = gtk::Label::new(None);
+        error.add_css_class("error");
+        error.set_xalign(0.0);
+        error.set_visible(false);
+
+        let add_label = |row: i32, text: &str| {
+            let label = gtk::Label::new(Some(text));
+            label.set_xalign(0.0);
+            grid.attach(&label, 0, row, 1, 1);
+        };
+        add_label(0, "Archive Name");
+        grid.attach(&name_entry, 1, 0, 1, 1);
+        add_label(1, "Compression Method");
+        method.set_hexpand(true);
+        grid.attach(&method, 1, 1, 1, 1);
+        add_label(2, "Encryption");
+        add_label(3, "Password");
+        grid.attach(&password, 1, 3, 1, 1);
+        add_label(4, "Confirm Password");
+        grid.attach(&confirm, 1, 4, 1, 1);
+        grid.attach(&error, 0, 5, 2, 1);
+
+        let password_for_method = password.clone();
+        let confirm_for_method = confirm.clone();
+        method.connect_selected_notify(move |dropdown| {
+            let encrypted = dropdown.selected() == 2;
+            password_for_method.set_sensitive(encrypted);
+            confirm_for_method.set_sensitive(encrypted);
+        });
+
+        dialog.set_extra_child(Some(&grid));
+        dialog.add_response("cancel", "Cancel");
+        dialog.add_response("compress", "Compress");
+        dialog.set_default_response(Some("compress"));
+        dialog.set_close_response("cancel");
+        let weak = Rc::downgrade(self);
+        let folder_for_dialog = folder.clone();
+        dialog.connect_response(None, move |dialog: &adw::MessageDialog, response| {
+            if response == "compress" {
+                if let Some(state) = weak.upgrade() {
+                    let method = match method.selected() {
+                        0 => CompressionMethod::TarXz,
+                        2 => CompressionMethod::EncryptedZip,
+                        _ => CompressionMethod::Zip,
+                    };
+                    let password_value = if matches!(method, CompressionMethod::EncryptedZip) {
+                        let value = password.text().to_string();
+                        if value.is_empty() {
+                            error.set_text("Enter a password");
+                            error.set_visible(true);
+                            return;
+                        }
+                        if value != confirm.text().as_str() {
+                            error.set_text("Passwords do not match");
+                            error.set_visible(true);
+                            return;
+                        }
+                        Some(value)
+                    } else {
+                        None
+                    };
+                    let extension = method.extension();
+                    let base = archive_name_base(&name_entry.text(), extension);
+                    let archive = unique_archive_path(&folder_for_dialog, &base, extension);
+                    dialog.close();
+                    state.start_compression(
+                        &folder_for_dialog,
+                        &names,
+                        method,
+                        password_value,
+                        archive,
+                    );
+                    return;
+                }
+            }
+            dialog.close();
+        });
+        dialog.present();
+    }
+
+    fn start_compression(
+        self: &Rc<Self>,
+        folder: &std::path::Path,
+        names: &[String],
+        method: CompressionMethod,
+        password: Option<String>,
+        archive: PathBuf,
+    ) {
         let archive_name = archive
             .file_name()
             .map(|name| name.to_string_lossy().to_string())
-            .unwrap_or_else(|| "archive.zip".to_string());
+            .unwrap_or_else(|| "archive".to_string());
 
         let dialog = adw::MessageDialog::new(
             Some(&self.window),
@@ -2551,16 +2677,37 @@ impl AppState {
 
         let (sender, receiver) = mpsc::channel();
         let archive_for_thread = archive.clone();
-        let folder_for_thread = folder.clone();
-        let names_for_thread = names.clone();
+        let folder_for_thread = folder.to_path_buf();
+        let names_for_thread = names.to_vec();
         std::thread::spawn(move || {
-            let result = std::process::Command::new("zip")
-                .arg("-r")
-                .arg(&archive_for_thread)
-                .arg("--")
-                .args(&names_for_thread)
-                .current_dir(&folder_for_thread)
-                .output();
+            let result = match method {
+                CompressionMethod::TarXz => std::process::Command::new("tar")
+                    .arg("-cJf")
+                    .arg(&archive_for_thread)
+                    .arg("--")
+                    .args(&names_for_thread)
+                    .current_dir(&folder_for_thread)
+                    .output(),
+                CompressionMethod::Zip => std::process::Command::new("zip")
+                    .arg("-r")
+                    .arg(&archive_for_thread)
+                    .arg("--")
+                    .args(&names_for_thread)
+                    .current_dir(&folder_for_thread)
+                    .output(),
+                CompressionMethod::EncryptedZip => {
+                    let password = password.clone().unwrap_or_default();
+                    std::process::Command::new("zip")
+                        .arg("-r")
+                        .arg("-P")
+                        .arg(password)
+                        .arg(&archive_for_thread)
+                        .arg("--")
+                        .args(&names_for_thread)
+                        .current_dir(&folder_for_thread)
+                        .output()
+                }
+            };
             let _ = sender.send(result);
         });
 
@@ -2593,7 +2740,7 @@ impl AppState {
                         dialog_for_timer.set_heading(Some("Compression Failed"));
                         dialog_for_timer.set_body(&format!(
                             "Could not create archive: {}",
-                            error.trim().lines().next().unwrap_or("zip failed")
+                            error.trim().lines().next().unwrap_or("compression failed")
                         ));
                     }
                     ControlFlow::Break
@@ -3162,6 +3309,25 @@ fn property_row(grid: &gtk::Grid, row: i32, key: &str, value: &str) {
     grid.attach(&value_label, 1, row, 1, 1);
 }
 
+fn archive_name_base(input: &str, extension: &str) -> String {
+    let mut name = input.trim();
+    if let Some(stripped) = name.strip_suffix(extension) {
+        name = stripped;
+    }
+    for suffix in [".tar.xz", ".zip"] {
+        if let Some(stripped) = name.strip_suffix(suffix) {
+            name = stripped;
+            break;
+        }
+    }
+    let name = name.trim();
+    if name.is_empty() {
+        "Archive".to_string()
+    } else {
+        name.to_string()
+    }
+}
+
 fn create_empty_odt(path: &std::path::Path) -> Result<(), String> {
     let timestamp = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -3275,25 +3441,53 @@ where
     button
 }
 
+fn picked_is_file_row(widget: &gtk::Widget) -> bool {
+    let mut current = Some(widget.clone());
+    while let Some(widget) = current {
+        if widget.has_css_class("vela-file-row") {
+            return true;
+        }
+        current = widget.parent();
+    }
+    false
+}
+
 fn attach_empty_space_context_menu<T>(view: &T)
 where
     T: IsA<gtk::Widget> + Clone + 'static,
 {
-    let gesture = gtk::GestureClick::new();
-    gesture.set_button(gtk::gdk::BUTTON_SECONDARY);
-    let view_clone = view.clone();
-    gesture.connect_pressed(move |_, _, x, y| {
-        let Some(picked) = view_clone.pick(x, y, gtk::PickFlags::DEFAULT) else {
+    let context_gesture = gtk::GestureClick::new();
+    context_gesture.set_button(gtk::gdk::BUTTON_SECONDARY);
+    let view_for_context = view.clone();
+    context_gesture.connect_pressed(move |_, _, x, y| {
+        let Some(picked) = view_for_context.pick(x, y, gtk::PickFlags::DEFAULT) else {
             return;
         };
-        if picked == view_clone.clone().upcast::<gtk::Widget>() {
-            let Some(state) = CURRENT_APP.with(|slot| slot.borrow().clone()) else {
-                return;
-            };
-            state.show_empty_context_menu(view_clone.upcast_ref::<gtk::Widget>(), x, y);
+        if picked_is_file_row(&picked) {
+            return;
+        }
+        let Some(state) = CURRENT_APP.with(|slot| slot.borrow().clone()) else {
+            return;
+        };
+        state.show_empty_context_menu(view_for_context.upcast_ref::<gtk::Widget>(), x, y);
+    });
+    view.add_controller(context_gesture);
+
+    let click_gesture = gtk::GestureClick::new();
+    click_gesture.set_button(gtk::gdk::BUTTON_PRIMARY);
+    let view_for_click = view.clone();
+    click_gesture.connect_pressed(move |_, _, x, y| {
+        let Some(picked) = view_for_click.pick(x, y, gtk::PickFlags::DEFAULT) else {
+            return;
+        };
+        if picked_is_file_row(&picked) {
+            return;
+        }
+        if let Some(state) = CURRENT_APP.with(|slot| slot.borrow().clone()) {
+            state.file_selection.unselect_all();
         }
     });
-    view.add_controller(gesture);
+    view.add_controller(click_gesture);
 }
 
 fn attach_file_context_menu(row: &gtk::Box, list_item: &gtk::ListItem) {
@@ -3321,6 +3515,7 @@ fn file_list_factory() -> gtk::SignalListItemFactory {
             return;
         };
         let row = gtk::Box::new(gtk::Orientation::Horizontal, 10);
+        row.add_css_class("vela-file-row");
         row.set_margin_top(4);
         row.set_margin_bottom(4);
         row.set_margin_start(6);
@@ -3378,6 +3573,7 @@ fn icon_grid_factory() -> gtk::SignalListItemFactory {
             return;
         };
         let row = gtk::Box::new(gtk::Orientation::Vertical, 4);
+        row.add_css_class("vela-file-row");
         row.set_margin_top(8);
         row.set_margin_bottom(8);
         row.set_margin_start(8);
