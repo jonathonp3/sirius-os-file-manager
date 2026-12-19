@@ -50,7 +50,7 @@ Early development. The initial 0.1 foundation currently provides:
 - Right-click a bookmark to Open or Remove it
 - Connect to Nextcloud over WebDAV with a username and app password without the desktop client
 - Import a Nextcloud `.p12/.pfx` bundle or plain `.crt/.cer/.pem` CA file to trust its private CA for direct WebDAV
-- Native GVfs credential prompts for network mounts
+- Non-modal GVfs credential prompts for network mounts, so a password manager can be used while the prompt is open
 - Optional saved connections in the sidebar; labels and URIs are stored without passwords
 - Saved connections are written before mounting, and right-clicking a saved server offers Open and Remove Server
 - Remote copy/move between local and GVfs locations, including SFTP upload/download

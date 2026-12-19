@@ -89,7 +89,8 @@ davs://cloud.example/remote.php/dav/files/USER/
 
 That provides browse, download, upload, rename, delete, and basic folder
 management without a desktop sync client. Use an app password or a later
-login-flow token stored in the secret service.
+login-flow token stored in the secret service. GVfs credential prompts are
+non-modal so the user can switch to a password manager while entering them.
 
 For servers using a private CA, **Connect to Server → Nextcloud** can import a
 `.p12`/`.pfx` bundle or a plain CA `.crt`/`.cer`/`.pem`. Vela extracts the CA

@@ -1797,7 +1797,7 @@ impl AppState {
                  Tick Save connection to sidebar to keep the server. The entry is saved before the mount attempt, even if the connection fails. Right-click a saved server and choose Remove Server to delete it.\n\n\
                  Private CA certificate: if the server uses a private CA, choose Certificate / CA file. A .p12 or .pfx bundle needs its bundle password; a plain .crt, .cer, or .pem CA file does not. Vela adds the CA to the system trust store through PolicyKit, so administrator authentication is required once.\n\n\
                  GVfs does not use the client certificate from a .p12 bundle; for servers that do not require client certificates, trusting the bundle's CA is enough.\n\n\
-                 Credentials are requested by GVfs when the connection is opened. Saved connections store the label and URI only, not passwords.\n\n\
+                 Credentials are requested by GVfs when the connection is opened. The prompt is non-modal, so you can switch to a password manager while it is open. Saved connections store the label and URI; GVfs may store the password in the desktop keyring if you choose Remember password.\n\n\
                  Nextcloud Desktop sync folders appear in the sidebar automatically. A direct Nextcloud WebDAV connection is separate from those local sync folders.",
             ),
         );
@@ -2122,7 +2122,7 @@ impl AppState {
             }
         }
         self.status.set_text(&format!("Connecting to {uri}…"));
-        let operation = gtk::MountOperation::new(Some(&self.window));
+        let operation = gtk::MountOperation::new(None::<&gtk::Window>);
         let weak = Rc::downgrade(self);
         glib::spawn_future_local(async move {
             let result = file
