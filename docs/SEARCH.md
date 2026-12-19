@@ -18,13 +18,13 @@ The first search increment is implemented:
 - Streamed result rows with file name, folder path, file type, and highlighted
   match excerpt
 - Double-click opens a result in the default application
+- Open Containing Folder and explicit Cancel controls on the search page
 - Background worker with progress, cancellation, size limits, binary skipping,
   hidden-file handling, and byte-safe highlighting
 - Search helper failures are reported as status warnings
 
-Not yet implemented: search scope/type/date filters, Open Containing Folder,
-jump-to-match in a viewer, explicit Cancel button, configurable size limits, and
-the optional search index.
+Not yet implemented: search scope/type/date filters, jump-to-match in a viewer,
+configurable size limits, and the optional search index.
 
 ## DocSearchPro as a reference
 

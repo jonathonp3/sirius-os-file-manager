@@ -23,6 +23,7 @@ Early development. The initial 0.1 foundation currently provides:
 - Home, common XDG folders, and Trash sidebar shortcuts
 - Built-in recursive content search with case, whole-word/partial, and regex toggles
 - Clickable search results with file name, folder path, file type, and highlighted excerpts
+- Search result controls for Open Containing Folder and explicit Cancel
 - Text/Markdown/HTML plus PDF, ODT, DOCX, XLSX, and legacy DOC extraction
 
 Tabs, icon view, file operations, filename-search filters, labels, device mounts,

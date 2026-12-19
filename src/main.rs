@@ -59,6 +59,9 @@ struct AppState {
     stack: gtk::Stack,
     search_entry: gtk::SearchEntry,
     search_store: gio::ListStore,
+    search_selection: gtk::SingleSelection,
+    search_open_folder_button: gtk::Button,
+    search_cancel_button: gtk::Button,
     search_rx: RefCell<Option<Receiver<SearchEvent>>>,
     search_cancel: RefCell<Option<Arc<AtomicBool>>>,
 }
@@ -188,7 +191,10 @@ fn build_ui(application: &adw::Application) {
     let search_selection = gtk::SingleSelection::new(Some(search_store.clone()));
     search_selection.set_autoselect(false);
     search_selection.set_can_unselect(true);
-    let search_view = gtk::ListView::new(Some(search_selection), Some(search_result_factory()));
+    let search_view = gtk::ListView::new(
+        Some(search_selection.clone()),
+        Some(search_result_factory()),
+    );
     search_view.set_single_click_activate(false);
     search_view.set_show_separators(true);
     search_view.set_vexpand(true);
@@ -198,10 +204,24 @@ fn build_ui(application: &adw::Application) {
     search_scroll.set_child(Some(&search_view));
     search_scroll.set_hexpand(true);
     search_scroll.set_vexpand(true);
+    let search_open_folder_button = gtk::Button::with_label("Open Containing Folder");
+    search_open_folder_button.set_sensitive(false);
+    let search_cancel_button = gtk::Button::with_label("Cancel");
+    search_cancel_button.set_sensitive(false);
+    let search_actions = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+    search_actions.set_margin_top(6);
+    search_actions.set_margin_bottom(6);
+    search_actions.set_margin_start(8);
+    search_actions.set_margin_end(8);
+    search_actions.append(&search_open_folder_button);
+    search_actions.append(&search_cancel_button);
+    let search_page = gtk::Box::new(gtk::Orientation::Vertical, 0);
+    search_page.append(&search_actions);
+    search_page.append(&search_scroll);
 
     let stack = gtk::Stack::new();
     stack.add_named(&list_scroll, Some("files"));
-    stack.add_named(&search_scroll, Some("search"));
+    stack.add_named(&search_page, Some("search"));
     stack.set_visible_child_name("files");
     stack.set_hexpand(true);
     stack.set_vexpand(true);
@@ -251,6 +271,9 @@ fn build_ui(application: &adw::Application) {
         stack: stack.clone(),
         search_entry: search_entry.clone(),
         search_store,
+        search_selection,
+        search_open_folder_button,
+        search_cancel_button,
         search_rx: RefCell::new(None),
         search_cancel: RefCell::new(None),
     });
@@ -364,6 +387,42 @@ fn build_ui(application: &adw::Application) {
             }
         }
     });
+    let open_button = state.search_open_folder_button.clone();
+    state
+        .search_selection
+        .connect_selected_item_notify(move |selection| {
+            open_button.set_sensitive(selection.selected_item().is_some());
+        });
+    let weak = Rc::downgrade(&state);
+    let selection_for_open = state.search_selection.clone();
+    state
+        .search_open_folder_button
+        .clone()
+        .connect_clicked(move |_| {
+            if let Some(state) = weak.upgrade() {
+                if let Some(item) = selection_for_open.selected_item() {
+                    if let Some(hit) = item.downcast::<BoxedAnyObject>().ok() {
+                        let parent = hit
+                            .borrow::<SearchHit>()
+                            .path
+                            .parent()
+                            .map(|path| path.to_path_buf());
+                        if let Some(parent) = parent {
+                            state.navigate_to(gio::File::for_path(parent), true);
+                        }
+                    }
+                }
+            }
+        });
+    let weak = Rc::downgrade(&state);
+    state
+        .search_cancel_button
+        .clone()
+        .connect_clicked(move |_| {
+            if let Some(state) = weak.upgrade() {
+                state.request_search_cancel();
+            }
+        });
     let weak = Rc::downgrade(&state);
     glib::timeout_add_local(std::time::Duration::from_millis(50), move || {
         if let Some(state) = weak.upgrade() {
@@ -558,6 +617,8 @@ impl AppState {
         *self.search_rx.borrow_mut() = Some(receiver);
         self.search_store.remove_all();
         self.stack.set_visible_child_name("search");
+        self.search_cancel_button.set_sensitive(true);
+        self.search_open_folder_button.set_sensitive(false);
         self.status.set_text("Searching…");
         if let Err(error) = search::spawn_search(root, query.to_string(), options, cancel, sender) {
             self.search_rx.borrow_mut().take();
@@ -572,11 +633,21 @@ impl AppState {
             cancel.store(true, Ordering::Relaxed);
         }
         self.search_rx.borrow_mut().take();
+        self.search_cancel_button.set_sensitive(false);
+    }
+
+    fn request_search_cancel(&self) {
+        if let Some(cancel) = self.search_cancel.borrow().as_ref() {
+            cancel.store(true, Ordering::Relaxed);
+            self.search_cancel_button.set_sensitive(false);
+            self.status.set_text("Cancelling search…");
+        }
     }
 
     fn show_file_view(&self) {
         self.cancel_search();
         self.stack.set_visible_child_name("files");
+        self.search_open_folder_button.set_sensitive(false);
         self.status
             .set_text(&format!("{} items", self.store.n_items()));
     }
@@ -599,6 +670,7 @@ impl AppState {
             } => {
                 self.search_rx.borrow_mut().take();
                 self.search_cancel.borrow_mut().take();
+                self.search_cancel_button.set_sensitive(false);
                 let mut text = if cancelled {
                     format!("Search cancelled · {hits} matches · {scanned} files scanned")
                 } else {

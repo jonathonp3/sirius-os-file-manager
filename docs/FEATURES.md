@@ -121,7 +121,9 @@ requirements.
 - [x] Search inside plain-text and Markdown files
 - [x] Search inside office documents: `.docx`, `.odt`, `.xlsx`
 - [x] Result rows with filename, folder path, file type, and highlighted excerpt
-- [ ] Open results; jump to the match where the viewer/format supports it
+- [x] Open results in the default application
+- [x] Open Containing Folder from a selected result
+- [ ] Jump to the match where the viewer/format supports it
 - [x] Built-in search engine; no shelling out to `find`/`grep` per query
 - [ ] User-defined file labels/tags
 - [ ] Filter by location, file type, date, and label
