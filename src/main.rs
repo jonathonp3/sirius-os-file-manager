@@ -717,17 +717,6 @@ fn build_ui(application: &adw::Application) {
     application.set_accels_for_action("win.delete-permanently", &["<Shift>Delete"]);
     application.set_accels_for_action("win.copy-path", &["<Control><Shift>c"]);
     application.set_accels_for_action("win.open-console", &["<Control><Alt>t"]);
-    application.set_accels_for_action(
-        "win.zoom-in",
-        &[
-            "<Control>plus",
-            "<Control><Shift>equal",
-            "<Control>equal",
-            "<Control>KP_Add",
-        ],
-    );
-    application.set_accels_for_action("win.zoom-out", &["<Control>minus", "<Control>KP_Subtract"]);
-    application.set_accels_for_action("win.zoom-reset", &["<Control>0"]);
     application.set_accels_for_action("win.select-all", &["<Control>a"]);
     application.set_accels_for_action("win.settings", &["<Control>comma"]);
 
@@ -1041,6 +1030,42 @@ fn build_ui(application: &adw::Application) {
         }
         ControlFlow::Continue
     });
+
+    let key_controller = gtk::EventControllerKey::new();
+    key_controller.set_propagation_phase(gtk::PropagationPhase::Capture);
+    let weak = Rc::downgrade(&state);
+    key_controller.connect_key_pressed(move |_, key, _, modifiers| {
+        if !modifiers.contains(gtk::gdk::ModifierType::CONTROL_MASK) {
+            return glib::Propagation::Proceed;
+        }
+        let handled = match key {
+            gtk::gdk::Key::minus | gtk::gdk::Key::KP_Subtract => {
+                if let Some(state) = weak.upgrade() {
+                    state.zoom_out();
+                }
+                true
+            }
+            gtk::gdk::Key::plus | gtk::gdk::Key::equal | gtk::gdk::Key::KP_Add => {
+                if let Some(state) = weak.upgrade() {
+                    state.zoom_in();
+                }
+                true
+            }
+            gtk::gdk::Key::_0 | gtk::gdk::Key::KP_0 => {
+                if let Some(state) = weak.upgrade() {
+                    state.zoom_reset();
+                }
+                true
+            }
+            _ => false,
+        };
+        if handled {
+            glib::Propagation::Stop
+        } else {
+            glib::Propagation::Proceed
+        }
+    });
+    window.add_controller(key_controller);
 
     CURRENT_APP.with(|slot| *slot.borrow_mut() = Some(state.clone()));
     window.present();

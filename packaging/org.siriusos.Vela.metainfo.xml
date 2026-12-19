@@ -21,6 +21,9 @@
   </categories>
   <url type="homepage">https://github.com/jonathonp3/sirius-os-file-manager</url>
   <releases>
+    <release version="0.1.16" date="2026-12-19">
+      <description><p>Fix icon zoom keyboard shortcuts by handling Ctrl+-, Ctrl+=/Ctrl++, and Ctrl+0 in a captured window key controller instead of GtkApplication accelerators.</p></description>
+    </release>
     <release version="0.1.15" date="2026-12-19">
       <description><p>Make the 64px icon zoom level the default, giving roughly 19 folders across on a full-size screen while preserving Ctrl+-/Ctrl+= zoom controls.</p></description>
     </release>
