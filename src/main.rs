@@ -2633,11 +2633,19 @@ impl AppState {
             return;
         }
         let count = items.len();
+        let clipboard_result = self.set_system_file_clipboard(&items, false);
         *self.file_clipboard.borrow_mut() = Some(FileClipboard { items, cut: false });
-        self.status.set_text(&format!(
-            "Copied {count} item{}",
-            if count == 1 { "" } else { "s" }
-        ));
+        if let Err(error) = clipboard_result {
+            self.status.set_text(&format!(
+                "Copied {count} item{}; system clipboard unavailable: {error}",
+                if count == 1 { "" } else { "s" }
+            ));
+        } else {
+            self.status.set_text(&format!(
+                "Copied {count} item{}",
+                if count == 1 { "" } else { "s" }
+            ));
+        }
     }
 
     fn cut_selected_to_clipboard(&self) {
@@ -2647,11 +2655,42 @@ impl AppState {
             return;
         }
         let count = items.len();
+        let clipboard_result = self.set_system_file_clipboard(&items, true);
         *self.file_clipboard.borrow_mut() = Some(FileClipboard { items, cut: true });
-        self.status.set_text(&format!(
-            "Cut {count} item{}",
-            if count == 1 { "" } else { "s" }
-        ));
+        if let Err(error) = clipboard_result {
+            self.status.set_text(&format!(
+                "Cut {count} item{}; system clipboard unavailable: {error}",
+                if count == 1 { "" } else { "s" }
+            ));
+        } else {
+            self.status.set_text(&format!(
+                "Cut {count} item{}",
+                if count == 1 { "" } else { "s" }
+            ));
+        }
+    }
+
+    fn set_system_file_clipboard(&self, items: &[String], cut: bool) -> Result<(), String> {
+        let Some(display) = gtk::gdk::Display::default() else {
+            return Err("no display clipboard".to_string());
+        };
+        let clipboard = display.clipboard();
+        let uri_list = file_uri_list_payload(items);
+        let gnome_files = gnome_copied_files_payload(items, cut);
+        let providers = [
+            gtk::gdk::ContentProvider::for_bytes(
+                "text/uri-list",
+                &glib::Bytes::from(uri_list.as_bytes()),
+            ),
+            gtk::gdk::ContentProvider::for_bytes(
+                "x-special/gnome-copied-files",
+                &glib::Bytes::from(gnome_files.as_bytes()),
+            ),
+        ];
+        let provider = gtk::gdk::ContentProvider::new_union(&providers);
+        clipboard
+            .set_content(Some(&provider))
+            .map_err(|error| error.to_string())
     }
 
     fn open_selected(self: &Rc<Self>) {
@@ -5291,6 +5330,22 @@ fn place_row(place: &Place) -> gtk::ListBoxRow {
     row
 }
 
+fn file_uri_list_payload(items: &[String]) -> String {
+    items
+        .iter()
+        .map(|uri| format!("{uri}\r\n"))
+        .collect::<String>()
+}
+
+fn gnome_copied_files_payload(items: &[String], cut: bool) -> String {
+    let mut payload = String::from(if cut { "cut" } else { "copy" });
+    for uri in items {
+        payload.push('\n');
+        payload.push_str(uri);
+    }
+    payload
+}
+
 fn append_saved_places(places: &mut Vec<Place>, connections: &ConnectionStore) {
     for connection in connections.connections() {
         places.push(Place {
@@ -6262,6 +6317,23 @@ mod tests {
         assert_eq!(
             build_nextcloud_uri("cloud.example.test/nextcloud", "jonathon", "", "Docs"),
             "davs://jonathon@cloud.example.test/nextcloud/remote.php/dav/files/jonathon/Docs/"
+        );
+    }
+
+    #[test]
+    fn file_clipboard_payloads_use_standard_gnome_formats() {
+        let items = vec!["file:///tmp/one".to_string(), "file:///tmp/two".to_string()];
+        assert_eq!(
+            file_uri_list_payload(&items),
+            "file:///tmp/one\r\nfile:///tmp/two\r\n"
+        );
+        assert_eq!(
+            gnome_copied_files_payload(&items, false),
+            "copy\nfile:///tmp/one\nfile:///tmp/two"
+        );
+        assert_eq!(
+            gnome_copied_files_payload(&items, true),
+            "cut\nfile:///tmp/one\nfile:///tmp/two"
         );
     }
 

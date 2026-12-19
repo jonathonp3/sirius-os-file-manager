@@ -21,6 +21,9 @@
   </categories>
   <url type="homepage">https://github.com/jonathonp3/sirius-os-file-manager</url>
   <releases>
+    <release version="0.1.36" date="2026-12-20">
+      <description><p>Publish copied and cut files and folders as standard file clipboard references (text/uri-list and x-special/gnome-copied-files), so file-aware apps can paste the actual files instead of receiving a path string. Copy Path remains the text-path action.</p></description>
+    </release>
     <release version="0.1.35" date="2026-12-20">
       <description><p>Make mount credential prompts non-modal so users can switch to a password manager while the prompt is open. Clarify that GVfs may store network passwords in the desktop keyring.</p></description>
     </release>
