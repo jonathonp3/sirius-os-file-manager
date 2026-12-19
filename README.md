@@ -48,6 +48,7 @@ Early development. The initial 0.1 foundation currently provides:
 - Ctrl+D or Add Bookmark bookmarks the current location; bookmarks appear in the sidebar and can be dragged to reorder them
 - Right-click a bookmark to Open or Remove it
 - Connect to Nextcloud over WebDAV with a username and app password without the desktop client
+- Import a password-protected Nextcloud `.p12/.pfx` bundle to trust its private CA for direct WebDAV
 - Native GVfs credential prompts for network mounts
 - Optional saved connections in the sidebar; labels and URIs are stored without passwords
 - Remote copy/move between local and GVfs locations, including SFTP upload/download

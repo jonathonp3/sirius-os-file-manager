@@ -21,6 +21,9 @@
   </categories>
   <url type="homepage">https://github.com/jonathonp3/sirius-os-file-manager</url>
   <releases>
+    <release version="0.1.31" date="2026-12-20">
+      <description><p>Add an optional Nextcloud certificate bundle import to Connect to Server. Vela extracts the CA from a password-protected .p12/.pfx and adds it to the system trust store so direct WebDAV connections to private-CA Nextcloud servers can validate TLS.</p></description>
+    </release>
     <release version="0.1.30" date="2026-12-20">
       <description><p>Add a Keyboard shortcuts reference to Settings and bind Ctrl+? to open it.</p></description>
     </release>

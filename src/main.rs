@@ -1,7 +1,7 @@
 use std::cell::{Cell, RefCell};
 use std::collections::VecDeque;
 use std::os::unix::fs::{MetadataExt, PermissionsExt};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::rc::{Rc, Weak};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -1844,6 +1844,24 @@ impl AppState {
         let name_entry = gtk::Entry::new();
         name_entry.set_placeholder_text(Some("Connection name (optional)"));
         let save_connection = gtk::CheckButton::with_label("Save connection to sidebar");
+        let certificate_path: Rc<RefCell<Option<PathBuf>>> = Rc::new(RefCell::new(None));
+        let certificate_label = gtk::Label::new(Some("No certificate bundle selected"));
+        certificate_label.set_xalign(0.0);
+        certificate_label.set_ellipsize(gtk::pango::EllipsizeMode::Middle);
+        certificate_label.set_hexpand(true);
+        let certificate_button = gtk::Button::with_label("Choose…");
+        let certificate_box = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+        certificate_box.append(&certificate_label);
+        certificate_box.append(&certificate_button);
+        let certificate_password = gtk::Entry::new();
+        certificate_password.set_visibility(false);
+        certificate_password.set_placeholder_text(Some("Password for the .p12/.pfx bundle"));
+        let certificate_hint = gtk::Label::new(Some(
+            "Adds the bundle's CA certificate to the system trust store (requires authentication).",
+        ));
+        certificate_hint.set_xalign(0.0);
+        certificate_hint.set_wrap(true);
+        certificate_hint.add_css_class("dim-label");
 
         let grid = gtk::Grid::new();
         grid.set_column_spacing(8);
@@ -1865,6 +1883,62 @@ impl AppState {
         add_row(4, "Path", &path);
         add_row(5, "Name", &name_entry);
         grid.attach(&save_connection, 0, 6, 2, 1);
+        let certificate_row_label = gtk::Label::new(Some("Certificate bundle"));
+        certificate_row_label.set_xalign(0.0);
+        grid.attach(&certificate_row_label, 0, 7, 1, 1);
+        grid.attach(&certificate_box, 1, 7, 1, 1);
+        let certificate_password_label = gtk::Label::new(Some("Bundle password"));
+        certificate_password_label.set_xalign(0.0);
+        grid.attach(&certificate_password_label, 0, 8, 1, 1);
+        certificate_password.set_hexpand(true);
+        grid.attach(&certificate_password, 1, 8, 1, 1);
+        grid.attach(&certificate_hint, 0, 9, 2, 1);
+        let certificate_visible = initial_scheme == 6;
+        certificate_row_label.set_visible(certificate_visible);
+        certificate_box.set_visible(certificate_visible);
+        certificate_password_label.set_visible(certificate_visible);
+        certificate_password.set_visible(certificate_visible);
+        certificate_hint.set_visible(certificate_visible);
+        let scheme_for_certificate = scheme.clone();
+        let certificate_row_label_for_scheme = certificate_row_label.clone();
+        let certificate_box_for_scheme = certificate_box.clone();
+        let certificate_password_label_for_scheme = certificate_password_label.clone();
+        let certificate_password_for_scheme = certificate_password.clone();
+        let certificate_hint_for_scheme = certificate_hint.clone();
+        scheme.connect_selected_notify(move |_| {
+            let visible = scheme_for_certificate.selected() == 6;
+            certificate_row_label_for_scheme.set_visible(visible);
+            certificate_box_for_scheme.set_visible(visible);
+            certificate_password_label_for_scheme.set_visible(visible);
+            certificate_password_for_scheme.set_visible(visible);
+            certificate_hint_for_scheme.set_visible(visible);
+        });
+        let certificate_path_for_button = certificate_path.clone();
+        let certificate_label_for_button = certificate_label.clone();
+        let window_for_certificate = self.window.clone();
+        certificate_button.connect_clicked(move |_| {
+            let dialog = gtk::FileDialog::new();
+            dialog.set_title("Choose Nextcloud Certificate Bundle");
+            dialog.set_modal(true);
+            let filter = gtk::FileFilter::new();
+            filter.set_name(Some("PKCS#12 certificate bundles"));
+            filter.add_suffix("p12");
+            filter.add_suffix("pfx");
+            let filters = gio::ListStore::new::<gtk::FileFilter>();
+            filters.append(&filter);
+            dialog.set_filters(Some(&filters));
+            let certificate_path = certificate_path_for_button.clone();
+            let certificate_label = certificate_label_for_button.clone();
+            let window = window_for_certificate.clone();
+            glib::spawn_future_local(async move {
+                if let Ok(file) = dialog.open_future(Some(&window)).await {
+                    if let Some(path) = file.path() {
+                        *certificate_path.borrow_mut() = Some(path.clone());
+                        certificate_label.set_text(&path.display().to_string());
+                    }
+                }
+            });
+        });
         dialog.set_extra_child(Some(&grid));
         dialog.add_response("cancel", "Cancel");
         dialog.add_response("connect", "Connect");
@@ -1925,13 +1999,71 @@ impl AppState {
                                 server_text.clone()
                             }
                         });
-                        state.connect_to_location(&uri, save_label);
+                        let certificate = certificate_path.borrow().clone();
+                        let certificate_password_text = certificate_password.text().to_string();
+                        if selected_scheme == "nextcloud" && certificate.is_some() {
+                            if let Some(bundle) = certificate {
+                                state.import_nextcloud_ca_and_connect(
+                                    bundle,
+                                    certificate_password_text,
+                                    server_text.clone(),
+                                    uri,
+                                    save_label,
+                                );
+                            }
+                        } else {
+                            state.connect_to_location(&uri, save_label);
+                        }
                     }
                 }
             }
             dialog.close();
         });
         dialog.present();
+    }
+
+    fn import_nextcloud_ca_and_connect(
+        self: &Rc<Self>,
+        bundle: PathBuf,
+        password: String,
+        server: String,
+        uri: String,
+        save_label: Option<String>,
+    ) {
+        self.status.set_text("Trusting Nextcloud CA certificate…");
+        let (sender, receiver) = mpsc::channel();
+        std::thread::spawn(move || {
+            let _ = sender.send(import_nextcloud_ca(&bundle, &password, &server));
+        });
+        let weak = Rc::downgrade(self);
+        glib::timeout_add_local(
+            std::time::Duration::from_millis(100),
+            move || match receiver.try_recv() {
+                Ok(Ok(())) => {
+                    if let Some(state) = weak.upgrade() {
+                        state.connect_to_location(&uri, save_label.clone());
+                    }
+                    ControlFlow::Break
+                }
+                Ok(Err(error)) => {
+                    if let Some(state) = weak.upgrade() {
+                        state
+                            .status
+                            .set_text(&format!("Could not trust Nextcloud CA: {error}"));
+                    }
+                    ControlFlow::Break
+                }
+                Err(std::sync::mpsc::TryRecvError::Empty) => ControlFlow::Continue,
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                    if let Some(state) = weak.upgrade() {
+                        state
+                            .status
+                            .set_text("Could not read the Nextcloud certificate bundle");
+                    }
+                    ControlFlow::Break
+                }
+            },
+        );
     }
 
     fn connect_to_location(self: &Rc<Self>, uri: &str, save_label: Option<String>) {
@@ -4834,6 +4966,82 @@ fn build_connection_uri(
     } else {
         format!("{uri}/{}", glib::uri_escape_string(path, Some("/"), true))
     }
+}
+
+fn sanitize_trust_name(value: &str) -> String {
+    value
+        .chars()
+        .map(|character| {
+            if character.is_ascii_alphanumeric() || character == '.' || character == '-' {
+                character
+            } else {
+                '_'
+            }
+        })
+        .collect()
+}
+
+fn import_nextcloud_ca(bundle: &Path, password: &str, server: &str) -> Result<(), String> {
+    let timestamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|duration| duration.as_nanos())
+        .unwrap_or(0);
+    let directory = std::env::temp_dir().join(format!(
+        "vela-nextcloud-ca-{}-{timestamp}",
+        std::process::id()
+    ));
+    let result = (|| {
+        std::fs::create_dir_all(&directory)
+            .map_err(|error| format!("Could not create certificate workspace: {error}"))?;
+        let ca_path = directory.join("nextcloud-ca.pem");
+        let output = std::process::Command::new("openssl")
+            .args([
+                "pkcs12",
+                "-in",
+                bundle.to_string_lossy().as_ref(),
+                "-passin",
+                "env:VELA_P12_PASSWORD",
+                "-cacerts",
+                "-nokeys",
+                "-out",
+                ca_path.to_string_lossy().as_ref(),
+            ])
+            .env("VELA_P12_PASSWORD", password)
+            .output()
+            .map_err(|error| format!("Could not run openssl: {error}"))?;
+        if !output.status.success() {
+            let message = String::from_utf8_lossy(&output.stderr).trim().to_string();
+            return Err(format!("Could not read certificate bundle: {message}"));
+        }
+        let ca = std::fs::read_to_string(&ca_path)
+            .map_err(|error| format!("Could not read extracted CA: {error}"))?;
+        if !ca.contains("BEGIN CERTIFICATE") {
+            return Err("The bundle does not contain a CA certificate".to_string());
+        }
+        let destination = format!(
+            "/etc/pki/ca-trust/source/anchors/vela-nextcloud-{}.pem",
+            sanitize_trust_name(server)
+        );
+        let script = "install -m 0644 -- \"$1\" \"$2\" && update-ca-trust extract";
+        let output = std::process::Command::new("pkexec")
+            .args([
+                "sh",
+                "-c",
+                script,
+                "vela-nextcloud-ca",
+                ca_path.to_string_lossy().as_ref(),
+                destination.as_str(),
+            ])
+            .output()
+            .map_err(|error| format!("Could not start privileged import: {error}"))?;
+        if !output.status.success() {
+            let message = String::from_utf8_lossy(&output.stderr).trim().to_string();
+            return Err(format!("Could not trust CA certificate: {message}"));
+        }
+        Ok(())
+    })();
+    let _ = std::fs::remove_dir_all(&directory);
+    result
 }
 
 fn build_nextcloud_uri(server: &str, username: &str, port: &str, subpath: &str) -> String {

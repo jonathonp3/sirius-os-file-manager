@@ -91,6 +91,12 @@ That provides browse, download, upload, rename, delete, and basic folder
 management without a desktop sync client. Use an app password or a later
 login-flow token stored in the secret service.
 
+For servers using a private CA, **Connect to Server → Nextcloud** can import a
+`.p12`/`.pfx` bundle. Vela extracts its CA certificate and adds it to the system
+trust store through PolicyKit; this requires administrator authentication. GVfs
+does not use the bundle's client certificate, but the imported CA lets GVfs
+validate the server certificate for the direct WebDAV connection.
+
 Nextcloud-specific OAuth, OCS API features, shares/comments, and sync conflict
 logic should come after WebDAV file management is reliable. Folders already
 synced by the official Nextcloud client remain normal local folders; Vela should

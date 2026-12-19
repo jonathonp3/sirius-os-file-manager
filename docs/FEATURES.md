@@ -174,6 +174,7 @@ result model, and integration plan.
 ## Nextcloud
 
 - [x] Connect to a Nextcloud server without desktop sync
+- [x] Import a `.p12/.pfx` certificate bundle and trust its CA for private-CA Nextcloud servers
 - [ ] Show the connection in the sidebar as a remote location
 - [ ] Browse, download, upload, and basic remote file management (WebDAV first)
 - [ ] Mark remote files and explain network/offline requirements
