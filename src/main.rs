@@ -137,6 +137,31 @@ impl CompressionMethod {
     }
 }
 
+#[derive(Clone, Copy)]
+enum NewDocumentFormat {
+    None,
+    Text,
+    Markdown,
+    Shell,
+    Odt,
+    Ods,
+    Odp,
+}
+
+impl NewDocumentFormat {
+    fn extension(self) -> Option<&'static str> {
+        match self {
+            NewDocumentFormat::None => None,
+            NewDocumentFormat::Text => Some(".txt"),
+            NewDocumentFormat::Markdown => Some(".md"),
+            NewDocumentFormat::Shell => Some(".sh"),
+            NewDocumentFormat::Odt => Some(".odt"),
+            NewDocumentFormat::Ods => Some(".ods"),
+            NewDocumentFormat::Odp => Some(".odp"),
+        }
+    }
+}
+
 #[derive(Clone, Debug)]
 enum UndoEntry {
     Copy { paths: Vec<PathBuf> },
@@ -2532,6 +2557,171 @@ impl AppState {
         }
     }
 
+    fn new_document_dialog(self: &Rc<Self>, as_template: bool) {
+        let current_folder = self
+            .current_file
+            .borrow()
+            .as_ref()
+            .and_then(|file| file.path());
+        if !as_template && current_folder.is_none() {
+            self.status
+                .set_text("New documents are available for local folders only");
+            return;
+        }
+        let templates_dir = if as_template {
+            match templates_directory() {
+                Ok(directory) => Some(directory),
+                Err(error) => {
+                    self.status.set_text(&error);
+                    return;
+                }
+            }
+        } else {
+            None
+        };
+
+        let dialog = adw::MessageDialog::new(
+            Some(&self.window),
+            Some(if as_template {
+                "New Template"
+            } else {
+                "New Document"
+            }),
+            Some("Enter a name and choose a format."),
+        );
+        let name_entry = gtk::Entry::new();
+        name_entry.set_placeholder_text(Some("foo"));
+        name_entry.set_activates_default(true);
+        let format = gtk::DropDown::from_strings(&[
+            "No extension",
+            "Text (.txt)",
+            "Markdown (.md)",
+            "Shell script (.sh)",
+            "OpenDocument Text (.odt)",
+            "OpenDocument Spreadsheet (.ods)",
+            "OpenDocument Presentation (.odp)",
+        ]);
+        format.set_selected(1);
+        let also_current = gtk::CheckButton::with_label("Also create in current folder");
+        if !as_template {
+            also_current.set_visible(false);
+        } else if current_folder.is_none() {
+            also_current.set_sensitive(false);
+        }
+        let grid = gtk::Grid::new();
+        grid.set_column_spacing(10);
+        grid.set_row_spacing(8);
+        let name_label = gtk::Label::new(Some("Name"));
+        name_label.set_xalign(0.0);
+        grid.attach(&name_label, 0, 0, 1, 1);
+        name_entry.set_hexpand(true);
+        grid.attach(&name_entry, 1, 0, 1, 1);
+        let format_label = gtk::Label::new(Some("Format"));
+        format_label.set_xalign(0.0);
+        grid.attach(&format_label, 0, 1, 1, 1);
+        format.set_hexpand(true);
+        grid.attach(&format, 1, 1, 1, 1);
+        grid.attach(&also_current, 0, 2, 2, 1);
+        let error = gtk::Label::new(None);
+        error.add_css_class("error");
+        error.set_xalign(0.0);
+        error.set_visible(false);
+        grid.attach(&error, 0, 3, 2, 1);
+        dialog.set_extra_child(Some(&grid));
+        dialog.add_response("cancel", "Cancel");
+        dialog.add_response("create", "Create");
+        dialog.set_default_response(Some("create"));
+        dialog.set_close_response("cancel");
+        let weak = Rc::downgrade(self);
+        let current_folder = current_folder.map(|path| path.to_path_buf());
+        let templates_dir = templates_dir.map(|path| path.to_path_buf());
+        dialog.connect_response(None, move |dialog: &adw::MessageDialog, response| {
+            if response != "create" {
+                dialog.close();
+                return;
+            }
+            let Some(state) = weak.upgrade() else {
+                dialog.close();
+                return;
+            };
+            let name = name_entry.text().trim().to_string();
+            if name.is_empty() || name == "." || name == ".." || name.contains('/') {
+                error.set_text("Enter a valid file name");
+                error.set_visible(true);
+                return;
+            }
+            let selected_format = match format.selected() {
+                0 => NewDocumentFormat::None,
+                1 => NewDocumentFormat::Text,
+                2 => NewDocumentFormat::Markdown,
+                3 => NewDocumentFormat::Shell,
+                4 => NewDocumentFormat::Odt,
+                5 => NewDocumentFormat::Ods,
+                6 => NewDocumentFormat::Odp,
+                _ => NewDocumentFormat::Text,
+            };
+            let file_name = document_file_name(&name, selected_format);
+            let destination_directory = if as_template {
+                let Some(directory) = templates_dir.as_ref() else {
+                    error.set_text("Could not find the Templates folder");
+                    error.set_visible(true);
+                    return;
+                };
+                directory.clone()
+            } else {
+                let Some(directory) = current_folder.as_ref() else {
+                    error.set_text("Open a local folder first");
+                    error.set_visible(true);
+                    return;
+                };
+                directory.clone()
+            };
+            let destination = unique_named_destination(&destination_directory, &file_name);
+            if let Err(create_error) = create_document_file(&destination, selected_format) {
+                error.set_text(&create_error);
+                error.set_visible(true);
+                return;
+            }
+            state.push_undo(UndoEntry::NewFile {
+                path: destination.clone(),
+            });
+            let mut current_destination = None;
+            if as_template && also_current.is_active() {
+                if let Some(folder) = current_folder.as_ref() {
+                    if folder != &destination_directory {
+                        let extra = unique_named_destination(folder, &file_name);
+                        if let Err(copy_error) = create_document_file(&extra, selected_format) {
+                            state.status.set_text(&format!(
+                                "Template created, but current-folder copy failed: {copy_error}"
+                            ));
+                        } else {
+                            state.push_undo(UndoEntry::NewFile {
+                                path: extra.clone(),
+                            });
+                            current_destination = Some(extra);
+                        }
+                    }
+                }
+            }
+            if !as_template {
+                current_destination = Some(destination.clone());
+            }
+            if let Some(path) = current_destination {
+                state.pending_selection.replace(Some(path));
+                state.reload_current();
+            }
+            state.status.set_text(&format!(
+                "Created {}",
+                destination
+                    .file_name()
+                    .map(|name| name.to_string_lossy().to_string())
+                    .unwrap_or_else(|| "document".to_string())
+            ));
+            dialog.close();
+        });
+        dialog.present();
+    }
+
     fn show_empty_context_menu(self: &Rc<Self>, parent: &gtk::Widget, x: f64, y: f64) {
         let popover = gtk::Popover::new();
         popover.set_has_arrow(false);
@@ -2578,6 +2768,18 @@ impl AppState {
                 ));
             }
         }
+        menu.append(&context_menu_button(
+            "New Document…",
+            weak.clone(),
+            &popover,
+            |state| state.new_document_dialog(false),
+        ));
+        menu.append(&context_menu_button(
+            "New Template…",
+            weak.clone(),
+            &popover,
+            |state| state.new_document_dialog(true),
+        ));
         menu.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
         menu.append(&context_menu_button(
             "Open With…",
@@ -3757,6 +3959,163 @@ fn archive_name_base(input: &str, extension: &str) -> String {
         "Archive".to_string()
     } else {
         name.to_string()
+    }
+}
+
+fn templates_directory() -> Result<PathBuf, String> {
+    let directory = glib::user_special_dir(glib::UserDirectory::Templates)
+        .unwrap_or_else(|| glib::home_dir().join("Templates"));
+    std::fs::create_dir_all(&directory)
+        .map_err(|error| format!("Could not create Templates folder: {error}"))?;
+    Ok(directory)
+}
+
+fn document_file_name(name: &str, format: NewDocumentFormat) -> String {
+    let Some(extension) = format.extension() else {
+        return name.to_string();
+    };
+    if std::path::Path::new(name).extension().is_some() {
+        name.to_string()
+    } else {
+        format!("{name}{extension}")
+    }
+}
+
+fn unique_named_destination(folder: &std::path::Path, name: &str) -> PathBuf {
+    let candidate = folder.join(name);
+    if !candidate.exists() {
+        return candidate;
+    }
+    let path = std::path::Path::new(name);
+    let stem = path
+        .file_stem()
+        .map(|stem| stem.to_string_lossy().to_string())
+        .unwrap_or_else(|| "Document".to_string());
+    let extension = path
+        .extension()
+        .map(|extension| format!(".{}", extension.to_string_lossy()))
+        .unwrap_or_default();
+    for index in 1.. {
+        let candidate = folder.join(format!("{stem} ({index}){extension}"));
+        if !candidate.exists() {
+            return candidate;
+        }
+    }
+    unreachable!()
+}
+
+fn create_document_file(path: &std::path::Path, format: NewDocumentFormat) -> Result<(), String> {
+    match format {
+        NewDocumentFormat::None | NewDocumentFormat::Text | NewDocumentFormat::Markdown => {
+            std::fs::File::create(path)
+                .map(|_| ())
+                .map_err(|error| format!("Could not create document: {error}"))
+        }
+        NewDocumentFormat::Shell => {
+            std::fs::File::create(path)
+                .map_err(|error| format!("Could not create document: {error}"))?;
+            let metadata = std::fs::metadata(path)
+                .map_err(|error| format!("Could not read document permissions: {error}"))?;
+            let mut permissions = metadata.permissions();
+            permissions.set_mode(permissions.mode() | 0o111);
+            std::fs::set_permissions(path, permissions)
+                .map_err(|error| format!("Could not make script executable: {error}"))
+        }
+        NewDocumentFormat::Odt | NewDocumentFormat::Ods | NewDocumentFormat::Odp => {
+            create_open_document(path, format)
+        }
+    }
+}
+
+fn create_open_document(path: &std::path::Path, format: NewDocumentFormat) -> Result<(), String> {
+    let (mimetype, body) = match format {
+        NewDocumentFormat::Odt => (
+            "application/vnd.oasis.opendocument.text",
+            r#"<?xml version="1.0" encoding="UTF-8"?>
+<office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" office:version="1.3">
+  <office:body><office:text></office:text></office:body>
+</office:document-content>
+"#,
+        ),
+        NewDocumentFormat::Ods => (
+            "application/vnd.oasis.opendocument.spreadsheet",
+            r#"<?xml version="1.0" encoding="UTF-8"?>
+<office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0" office:version="1.3">
+  <office:body><office:spreadsheet><table:table table:name="Sheet1"><table:table-row><table:table-cell/></table:table-row></table:table></office:spreadsheet></office:body>
+</office:document-content>
+"#,
+        ),
+        NewDocumentFormat::Odp => (
+            "application/vnd.oasis.opendocument.presentation",
+            r#"<?xml version="1.0" encoding="UTF-8"?>
+<office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:draw="urn:oasis:names:tc:opendocument:xmlns:drawing:1.0" office:version="1.3">
+  <office:body><office:presentation><draw:page draw:name="page1"/></office:presentation></office:body>
+</office:document-content>
+"#,
+        ),
+        _ => return Err("Unsupported OpenDocument format".to_string()),
+    };
+    let timestamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|duration| duration.as_nanos())
+        .unwrap_or(0);
+    let directory =
+        std::env::temp_dir().join(format!("vela-document-{}-{timestamp}", std::process::id()));
+    std::fs::create_dir_all(directory.join("META-INF"))
+        .map_err(|error| format!("Could not create document workspace: {error}"))?;
+    std::fs::write(directory.join("mimetype"), mimetype)
+        .map_err(|error| format!("Could not write document mimetype: {error}"))?;
+    std::fs::write(
+        directory.join("META-INF/manifest.xml"),
+        format!(
+            r#"<?xml version="1.0" encoding="UTF-8"?>
+<manifest:manifest xmlns:manifest="urn:oasis:names:tc:opendocument:xmlns:manifest:1.0" manifest:version="1.3">
+  <manifest:file-entry manifest:full-path="/" manifest:media-type="{mimetype}"/>
+  <manifest:file-entry manifest:full-path="content.xml" manifest:media-type="text/xml"/>
+  <manifest:file-entry manifest:full-path="styles.xml" manifest:media-type="text/xml"/>
+</manifest:manifest>
+"#
+        ),
+    )
+    .map_err(|error| format!("Could not write document manifest: {error}"))?;
+    std::fs::write(directory.join("content.xml"), body)
+        .map_err(|error| format!("Could not write document content: {error}"))?;
+    std::fs::write(
+        directory.join("styles.xml"),
+        r#"<?xml version="1.0" encoding="UTF-8"?>
+<office:document-styles xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" office:version="1.3"/>
+"#,
+    )
+    .map_err(|error| format!("Could not write document styles: {error}"))?;
+
+    let first = std::process::Command::new("zip")
+        .arg("-0")
+        .arg("-q")
+        .arg(path)
+        .arg("mimetype")
+        .current_dir(&directory)
+        .status()
+        .map_err(|error| format!("Could not run zip: {error}"))?;
+    let rest = if first.success() {
+        std::process::Command::new("zip")
+            .arg("-q")
+            .arg("-r")
+            .arg(path)
+            .arg("META-INF")
+            .arg("content.xml")
+            .arg("styles.xml")
+            .current_dir(&directory)
+            .status()
+            .map_err(|error| format!("Could not run zip: {error}"))?
+    } else {
+        first
+    };
+    let _ = std::fs::remove_dir_all(&directory);
+    if rest.success() {
+        Ok(())
+    } else {
+        let _ = std::fs::remove_file(path);
+        Err("zip could not create the OpenDocument file".to_string())
     }
 }
 
@@ -5248,6 +5607,29 @@ mod tests {
             build_nextcloud_uri("cloud.example.test/nextcloud", "jonathon", "", "Docs"),
             "davs://jonathon@cloud.example.test/nextcloud/remote.php/dav/files/jonathon/Docs/"
         );
+    }
+
+    #[test]
+    fn new_document_formats_handle_names_and_executable_scripts() {
+        assert_eq!(
+            document_file_name("foo", NewDocumentFormat::Text),
+            "foo.txt"
+        );
+        assert_eq!(
+            document_file_name("foo.md", NewDocumentFormat::Text),
+            "foo.md"
+        );
+        assert_eq!(document_file_name("foo", NewDocumentFormat::None), "foo");
+        let root = temp_fixture();
+        let script = unique_named_destination(&root, "run.sh");
+        create_document_file(&script, NewDocumentFormat::Shell).unwrap();
+        let mode = std::fs::metadata(&script).unwrap().permissions().mode();
+        assert_eq!(mode & 0o111, 0o111);
+        assert_eq!(
+            unique_named_destination(&root, "run.sh"),
+            root.join("run (1).sh")
+        );
+        std::fs::remove_dir_all(root).unwrap();
     }
 
     #[test]

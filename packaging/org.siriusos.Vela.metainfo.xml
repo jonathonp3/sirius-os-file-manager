@@ -21,6 +21,9 @@
   </categories>
   <url type="homepage">https://github.com/jonathonp3/sirius-os-file-manager</url>
   <releases>
+    <release version="0.1.23" date="2026-12-20">
+      <description><p>Add hybrid New Document and New Template dialogs with name and format selection: no extension, txt, md, executable sh, and OpenDocument text/spreadsheet/presentation. Keep ~/Templates document entries and support optional current-folder copies.</p></description>
+    </release>
     <release version="0.1.22" date="2026-12-20">
       <description><p>Rename the file context-menu compression entry from Compress to ZIP to Compress, matching the dialog that supports TAR, ZIP, and encrypted ZIP.</p></description>
     </release>
