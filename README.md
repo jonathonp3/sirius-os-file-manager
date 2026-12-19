@@ -21,7 +21,8 @@ Early development. The initial 0.1 foundation currently provides:
 - Tabs with per-tab navigate history, tab strip, New Tab (Ctrl+T), and Close Tab (Ctrl+W)
 - Detailed list and icon views sharing the same file model and multi-selection
 - AppImage packaging and GitHub latest-release workflow for Gearlever
-- Nautilus-style right-click file menu: Open, Cut, Copy, Move to, Copy to, Rename, Compress ZIP, Email, Trash, Delete Permanently, and Properties
+- Nautilus-style right-click file menu: Open, Cut, Copy, Move to, Copy to, Rename, Compress ZIP, Email, Trash, Delete Permanently, Properties, and Permissions
+- Nautilus-like row spacing in the list view
 - Empty-space right-click menu: New Folder, new .txt/.md/.odt documents, Open With, Open in Console, Paste, and Select All
 - Empty-space left-click clears the current file selection
 - Ctrl+Z undo for local copy, move, rename, new-folder, new-document, and compress operations
@@ -77,7 +78,7 @@ are still planned.
 - Drag and drop, multi-selection, hidden files, copy path, and “Open terminal here”
 - Folders-before-files sorting by default, double-click activation, thumbnail
   previews, async folder item counts, and short readable timestamps
-- File properties, previews, permissions, and metadata
+- File properties, previews, editable permissions, and metadata
 - Permanent-delete preference; Trash remains the default and Shift+Delete confirms
   a permanent delete
 - Filename search with location/type filters

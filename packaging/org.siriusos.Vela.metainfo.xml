@@ -21,6 +21,9 @@
   </categories>
   <url type="homepage">https://github.com/jonathonp3/sirius-os-file-manager</url>
   <releases>
+    <release version="0.1.11" date="2026-12-19">
+      <description><p>Add Nautilus-like spacing between list rows and a permissions editor for files, folders, and AppImages with owner, group, and other access controls, recursive enclosed-file updates, and security-context display.</p></description>
+    </release>
     <release version="0.1.10" date="2026-12-19">
       <description><p>Add a compression setup dialog with archive name, TAR (tar.xz), ZIP, and encrypted ZIP choices, plus password confirmation and a background status dialog. Fix empty-space clicks to clear selection and open the empty-space menu reliably.</p></description>
     </release>

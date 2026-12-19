@@ -1,6 +1,6 @@
 use std::cell::{Cell, RefCell};
 use std::collections::VecDeque;
-use std::os::unix::fs::PermissionsExt;
+use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::path::PathBuf;
 use std::rc::{Rc, Weak};
 use std::sync::Arc;
@@ -234,7 +234,15 @@ fn build_ui(application: &adw::Application) {
             theme_provider.load_from_path(path);
         }
     }
+    let layout_provider = gtk::CssProvider::new();
+    layout_provider
+        .load_from_string("listview.vela-file-list > row { margin: 2px 6px; border-radius: 6px; }");
     if let Some(display) = gtk::gdk::Display::default() {
+        gtk::style_context_add_provider_for_display(
+            &display,
+            &layout_provider,
+            gtk::STYLE_PROVIDER_PRIORITY_APPLICATION,
+        );
         gtk::style_context_add_provider_for_display(
             &display,
             &theme_provider,
@@ -350,7 +358,8 @@ fn build_ui(application: &adw::Application) {
     let selection = gtk::MultiSelection::new(Some(store.clone()));
     let list_view = gtk::ListView::new(Some(selection.clone()), Some(file_list_factory()));
     list_view.set_single_click_activate(false);
-    list_view.set_show_separators(true);
+    list_view.set_show_separators(false);
+    list_view.add_css_class("vela-file-list");
     list_view.set_vexpand(true);
     list_view.set_hexpand(true);
     let list_scroll = gtk::ScrolledWindow::new();
@@ -2471,9 +2480,15 @@ impl AppState {
         menu.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
         menu.append(&context_menu_button(
             "Properties",
-            weak,
+            weak.clone(),
             &popover,
             |state| state.show_selected_properties(),
+        ));
+        menu.append(&context_menu_button(
+            "Permissions…",
+            weak,
+            &popover,
+            |state| state.show_selected_permissions(),
         ));
         popover.set_child(Some(&menu));
         popover.set_parent(parent);
@@ -2785,6 +2800,120 @@ impl AppState {
                 .status
                 .set_text(&format!("Could not open email composer: {error}")),
         }
+    }
+
+    fn show_selected_permissions(self: &Rc<Self>) {
+        let selected = self.selected_file_entries();
+        if selected.is_empty() {
+            self.status.set_text("Select items to change permissions");
+            return;
+        }
+        let Some(first_path) = selected[0].file.path() else {
+            self.status
+                .set_text("Permissions are available for local items only");
+            return;
+        };
+        if selected.iter().any(|entry| entry.file.path().is_none()) {
+            self.status
+                .set_text("Permissions are available for local items only");
+            return;
+        }
+        let Ok(metadata) = std::fs::symlink_metadata(&first_path) else {
+            self.status.set_text("Could not read file metadata");
+            return;
+        };
+        let is_dir = metadata.is_dir();
+        let mode = metadata.permissions().mode();
+        let choices = permission_choices(is_dir);
+        let labels: Vec<&str> = choices.iter().map(|(label, _)| *label).collect();
+        let owner_access = gtk::DropDown::from_strings(&labels);
+        let group_access = gtk::DropDown::from_strings(&labels);
+        let other_access = gtk::DropDown::from_strings(&labels);
+        owner_access.set_selected(permission_index((mode >> 6) & 0o7, &choices));
+        group_access.set_selected(permission_index((mode >> 3) & 0o7, &choices));
+        other_access.set_selected(permission_index(mode & 0o7, &choices));
+
+        let dialog = adw::MessageDialog::new(
+            Some(&self.window),
+            Some("Permissions"),
+            Some("Set custom permissions for the selected items."),
+        );
+        let grid = gtk::Grid::new();
+        grid.set_column_spacing(12);
+        grid.set_row_spacing(6);
+        let mut row = 0;
+        property_row(&grid, row, "Owner", &user_name_for_uid(metadata.uid()));
+        row += 1;
+        let owner_label = gtk::Label::new(Some("Owner Access"));
+        owner_label.set_xalign(0.0);
+        grid.attach(&owner_label, 0, row, 1, 1);
+        owner_access.set_hexpand(true);
+        grid.attach(&owner_access, 1, row, 1, 1);
+        row += 1;
+        property_row(&grid, row, "Group", &group_name_for_gid(metadata.gid()));
+        row += 1;
+        let group_label = gtk::Label::new(Some("Group Access"));
+        group_label.set_xalign(0.0);
+        grid.attach(&group_label, 0, row, 1, 1);
+        group_access.set_hexpand(true);
+        grid.attach(&group_access, 1, row, 1, 1);
+        row += 1;
+        let other_label = gtk::Label::new(Some("Other Users Access"));
+        other_label.set_xalign(0.0);
+        grid.attach(&other_label, 0, row, 1, 1);
+        other_access.set_hexpand(true);
+        grid.attach(&other_access, 1, row, 1, 1);
+        row += 1;
+        if let Some(context) = security_context(&selected[0].file) {
+            property_row(&grid, row, "Security Context", &context);
+            row += 1;
+        }
+        let recursive = gtk::CheckButton::with_label("Change permissions for enclosed files");
+        recursive.set_sensitive(is_dir);
+        grid.attach(&recursive, 0, row, 2, 1);
+        row += 1;
+        let error = gtk::Label::new(None);
+        error.add_css_class("error");
+        error.set_xalign(0.0);
+        error.set_visible(false);
+        grid.attach(&error, 0, row, 2, 1);
+        dialog.set_extra_child(Some(&grid));
+        dialog.add_response("cancel", "Cancel");
+        dialog.add_response("apply", "Apply");
+        dialog.set_default_response(Some("apply"));
+        dialog.set_close_response("cancel");
+        let weak = Rc::downgrade(self);
+        let paths: Vec<PathBuf> = selected
+            .iter()
+            .filter_map(|entry| entry.file.path())
+            .collect();
+        dialog.connect_response(None, move |dialog: &adw::MessageDialog, response| {
+            if response == "apply" {
+                if let Some(state) = weak.upgrade() {
+                    let owner_bits = choices[owner_access.selected() as usize].1;
+                    let group_bits = choices[group_access.selected() as usize].1;
+                    let other_bits = choices[other_access.selected() as usize].1;
+                    let bits = (owner_bits << 6) | (group_bits << 3) | other_bits;
+                    let recursive = recursive.is_active();
+                    let mut errors = Vec::new();
+                    for path in &paths {
+                        if let Err(error) = apply_permissions(path, bits, recursive) {
+                            errors.push(error);
+                        }
+                    }
+                    if errors.is_empty() {
+                        state.status.set_text("Permissions updated");
+                        dialog.close();
+                    } else {
+                        error.set_text(&errors[0]);
+                        error.set_visible(true);
+                    }
+                }
+            } else {
+                dialog.close();
+            }
+        });
+        dialog.present();
     }
 
     fn show_selected_properties(self: &Rc<Self>) {
@@ -3294,6 +3423,102 @@ fn add_state_action<F>(
         }
     });
     window.add_action(&action);
+}
+
+fn current_uid() -> Option<u32> {
+    let output = std::process::Command::new("id").arg("-u").output().ok()?;
+    String::from_utf8(output.stdout).ok()?.trim().parse().ok()
+}
+
+fn user_name_for_uid(uid: u32) -> String {
+    if current_uid() == Some(uid) {
+        return format!("{} (you)", glib::user_name().to_string_lossy());
+    }
+    if let Ok(output) = std::process::Command::new("getent")
+        .arg("passwd")
+        .arg(uid.to_string())
+        .output()
+    {
+        if let Ok(text) = String::from_utf8(output.stdout) {
+            if let Some(name) = text.split(':').next().filter(|name| !name.is_empty()) {
+                return name.to_string();
+            }
+        }
+    }
+    uid.to_string()
+}
+
+fn group_name_for_gid(gid: u32) -> String {
+    if let Ok(output) = std::process::Command::new("getent")
+        .arg("group")
+        .arg(gid.to_string())
+        .output()
+    {
+        if let Ok(text) = String::from_utf8(output.stdout) {
+            if let Some(name) = text.split(':').next().filter(|name| !name.is_empty()) {
+                return name.to_string();
+            }
+        }
+    }
+    gid.to_string()
+}
+
+fn permission_choices(is_dir: bool) -> Vec<(&'static str, u32)> {
+    if is_dir {
+        vec![
+            ("No access", 0o0),
+            ("List files only", 0o4),
+            ("Access files", 0o5),
+            ("Create and delete files", 0o7),
+        ]
+    } else {
+        vec![
+            ("No access", 0o0),
+            ("Read only", 0o4),
+            ("Read and write", 0o6),
+            ("Read and execute", 0o5),
+            ("Read, write, and execute", 0o7),
+        ]
+    }
+}
+
+fn permission_index(bits: u32, choices: &[(&str, u32)]) -> u32 {
+    choices
+        .iter()
+        .position(|(_, value)| *value == bits)
+        .unwrap_or(0) as u32
+}
+
+fn apply_permissions(path: &std::path::Path, bits: u32, recursive: bool) -> Result<(), String> {
+    let metadata =
+        std::fs::symlink_metadata(path).map_err(|error| format!("{}: {error}", path.display()))?;
+    if metadata.file_type().is_symlink() {
+        return Ok(());
+    }
+    let new_mode = (metadata.permissions().mode() & !0o777) | (bits & 0o777);
+    std::fs::set_permissions(path, std::fs::Permissions::from_mode(new_mode))
+        .map_err(|error| format!("{}: {error}", path.display()))?;
+    if recursive && metadata.is_dir() {
+        for entry in
+            std::fs::read_dir(path).map_err(|error| format!("{}: {error}", path.display()))?
+        {
+            let entry = entry.map_err(|error| format!("{}: {error}", path.display()))?;
+            apply_permissions(&entry.path(), bits, true)?;
+        }
+    }
+    Ok(())
+}
+
+fn security_context(file: &gio::File) -> Option<String> {
+    let info = file
+        .query_info(
+            "selinux::context",
+            gio::FileQueryInfoFlags::NONE,
+            None::<&gio::Cancellable>,
+        )
+        .ok()?;
+    info.attribute_string("selinux::context")
+        .map(|context| context.to_string())
 }
 
 fn property_row(grid: &gtk::Grid, row: i32, key: &str, value: &str) {

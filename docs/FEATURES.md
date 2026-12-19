@@ -57,6 +57,7 @@ foundation.
 - [x] Copy Path
 - [ ] Open Terminal Here
 - [x] Basic Properties dialog with name, location, details, permissions, and URI
+- [x] Editable permissions dialog with owner/group/other access, recursive enclosed-file updates, and security context
 - [ ] Full ownership and extended metadata
 - [ ] Thumbnails and previews for supported formats
 
