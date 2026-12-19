@@ -54,6 +54,7 @@ struct Place {
     file: gio::File,
     mount: Option<gio::Mount>,
     bookmark_uri: Option<String>,
+    connection_uri: Option<String>,
 }
 
 #[derive(Clone)]
@@ -2074,10 +2075,19 @@ impl AppState {
             self.navigate_to(file, true);
             return;
         }
+        if let Some(label) = save_label {
+            let save_result = self.connections.borrow_mut().add(label, uri.to_string());
+            match save_result {
+                Ok(()) => self.refresh_sidebar(),
+                Err(error) => {
+                    self.status
+                        .set_text(&format!("Could not save connection: {error}"));
+                }
+            }
+        }
         self.status.set_text(&format!("Connecting to {uri}…"));
         let operation = gtk::MountOperation::new(Some(&self.window));
         let weak = Rc::downgrade(self);
-        let uri = uri.to_string();
         glib::spawn_future_local(async move {
             let result = file
                 .mount_enclosing_volume_future(gio::MountMountFlags::NONE, Some(&operation))
@@ -2087,18 +2097,6 @@ impl AppState {
             };
             match result {
                 Ok(()) => {
-                    if let Some(label) = save_label {
-                        match state.connections.borrow_mut().add(label, uri) {
-                            Ok(()) => {
-                                state.refresh_sidebar();
-                            }
-                            Err(error) => {
-                                state.status.set_text(&format!(
-                                    "Connected, but could not save connection: {error}"
-                                ));
-                            }
-                        }
-                    }
                     state.navigate_to(file, true);
                 }
                 Err(error) => {
@@ -2813,6 +2811,65 @@ impl AppState {
                 .status
                 .set_text(&format!("Could not remove bookmark: {error}")),
         }
+    }
+
+    fn remove_connection(self: &Rc<Self>, uri: &str) {
+        let result = self.connections.borrow_mut().remove(uri);
+        match result {
+            Ok(true) => {
+                self.refresh_sidebar();
+                self.status.set_text("Server removed");
+            }
+            Ok(false) => self.status.set_text("Saved server not found"),
+            Err(error) => self
+                .status
+                .set_text(&format!("Could not remove server: {error}")),
+        }
+    }
+
+    fn show_connection_context_menu(
+        self: &Rc<Self>,
+        uri: String,
+        parent: &gtk::Widget,
+        x: f64,
+        y: f64,
+    ) {
+        let popover = gtk::Popover::new();
+        popover.set_has_arrow(false);
+        let menu = gtk::Box::new(gtk::Orientation::Vertical, 0);
+        menu.set_margin_top(6);
+        menu.set_margin_bottom(6);
+        menu.set_margin_start(6);
+        menu.set_margin_end(6);
+        menu.set_size_request(190, -1);
+        let weak = Rc::downgrade(self);
+        let open_uri = uri.clone();
+        menu.append(&context_menu_button(
+            "Open",
+            weak.clone(),
+            &popover,
+            move |state| {
+                if needs_network_mount(&open_uri) {
+                    state.connect_to_location(&open_uri, None);
+                } else {
+                    state.navigate_to(gio::File::for_uri(&open_uri), true);
+                }
+            },
+        ));
+        let remove_uri = uri;
+        menu.append(&context_menu_button(
+            "Remove Server",
+            weak,
+            &popover,
+            move |state| state.remove_connection(&remove_uri),
+        ));
+        popover.set_child(Some(&menu));
+        popover.set_parent(parent);
+        popover.set_pointing_to(Some(&gtk::gdk::Rectangle::new(x as i32, y as i32, 1, 1)));
+        popover.connect_closed(|popover| {
+            popover.unparent();
+        });
+        popover.popup();
     }
 
     fn show_bookmark_context_menu(
@@ -5105,6 +5162,7 @@ fn place(label: &str, icon: &str, file: gio::File) -> Place {
         file,
         mount: None,
         bookmark_uri: None,
+        connection_uri: None,
     }
 }
 
@@ -5136,17 +5194,28 @@ fn place_row(place: &Place) -> gtk::ListBoxRow {
         if index < 0 {
             return;
         }
-        let (mount, bookmark_uri) = {
+        let (mount, bookmark_uri, connection_uri) = {
             let places = state.places.borrow();
             let Some(place) = places.get(index as usize) else {
                 return;
             };
-            (place.mount.clone(), place.bookmark_uri.clone())
+            (
+                place.mount.clone(),
+                place.bookmark_uri.clone(),
+                place.connection_uri.clone(),
+            )
         };
         if let Some(mount) = mount {
             state.show_mount_context_menu(mount, row_for_gesture.upcast_ref::<gtk::Widget>(), x, y);
         } else if let Some(uri) = bookmark_uri {
             state.show_bookmark_context_menu(
+                uri,
+                row_for_gesture.upcast_ref::<gtk::Widget>(),
+                x,
+                y,
+            );
+        } else if let Some(uri) = connection_uri {
+            state.show_connection_context_menu(
                 uri,
                 row_for_gesture.upcast_ref::<gtk::Widget>(),
                 x,
@@ -5188,11 +5257,14 @@ fn place_row(place: &Place) -> gtk::ListBoxRow {
 
 fn append_saved_places(places: &mut Vec<Place>, connections: &ConnectionStore) {
     for connection in connections.connections() {
-        places.push(place(
-            &connection.label,
-            "network-server-symbolic",
-            gio::File::for_uri(&connection.uri),
-        ));
+        places.push(Place {
+            label: connection.label.clone(),
+            icon: "network-server-symbolic".to_string(),
+            file: gio::File::for_uri(&connection.uri),
+            mount: None,
+            bookmark_uri: None,
+            connection_uri: Some(connection.uri.clone()),
+        });
     }
 }
 
@@ -5243,6 +5315,7 @@ fn build_places(show_fstab_mounts: bool, bookmarks: &BookmarkStore) -> Vec<Place
             file: gio::File::for_uri(&bookmark.uri),
             mount: None,
             bookmark_uri: Some(bookmark.uri.clone()),
+            connection_uri: None,
         });
     }
     places.push(place(
@@ -5323,6 +5396,7 @@ fn append_mount_places(places: &mut Vec<Place>, show_fstab_mounts: bool) {
             file: root,
             mount: Some(mount),
             bookmark_uri: None,
+            connection_uri: None,
         });
     }
 }

@@ -51,6 +51,7 @@ Early development. The initial 0.1 foundation currently provides:
 - Import a Nextcloud `.p12/.pfx` bundle or plain `.crt/.cer/.pem` CA file to trust its private CA for direct WebDAV
 - Native GVfs credential prompts for network mounts
 - Optional saved connections in the sidebar; labels and URIs are stored without passwords
+- Saved connections are written before mounting, and right-clicking a saved server offers Open and Remove Server
 - Remote copy/move between local and GVfs locations, including SFTP upload/download
 - Local file actions: New Folder, Rename, Copy, Cut, Paste, Trash, permanent delete, Copy Path
 - Multi-selection with keyboard shortcuts for common file actions

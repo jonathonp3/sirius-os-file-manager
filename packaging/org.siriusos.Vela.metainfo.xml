@@ -21,6 +21,9 @@
   </categories>
   <url type="homepage">https://github.com/jonathonp3/sirius-os-file-manager</url>
   <releases>
+    <release version="0.1.33" date="2026-12-20">
+      <description><p>Persist saved server connections immediately, even if the mount fails, and add Open and Remove Server to saved-connection sidebar context menus.</p></description>
+    </release>
     <release version="0.1.32" date="2026-12-20">
       <description><p>Allow Nextcloud certificate import to accept a plain CA .crt/.cer/.pem file as well as a .p12/.pfx bundle, so private-CA servers can be trusted without needing the bundle password.</p></description>
     </release>

@@ -52,6 +52,19 @@ impl ConnectionStore {
         self.save()
     }
 
+    pub fn remove(&mut self, uri: &str) -> Result<bool, String> {
+        let Some(index) = self
+            .connections
+            .iter()
+            .position(|connection| connection.uri == uri)
+        else {
+            return Ok(false);
+        };
+        self.connections.remove(index);
+        self.save()?;
+        Ok(true)
+    }
+
     fn save(&self) -> Result<(), String> {
         if let Some(parent) = self.path.parent() {
             std::fs::create_dir_all(parent).map_err(|error| error.to_string())?;
