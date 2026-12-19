@@ -1,9 +1,10 @@
 use std::cell::{Cell, RefCell};
+use std::collections::VecDeque;
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::{self, Receiver};
+use std::sync::mpsc::{self, Receiver, Sender};
 
 use glib::BoxedAnyObject;
 use glib::ControlFlow;
@@ -50,6 +51,37 @@ struct FileClipboard {
     cut: bool,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ConflictPolicy {
+    Replace,
+    Skip,
+    KeepBoth,
+}
+
+#[derive(Clone)]
+struct OperationRequest {
+    sources: Vec<PathBuf>,
+    destination: PathBuf,
+    cut: bool,
+    policy: ConflictPolicy,
+}
+
+#[derive(Debug)]
+enum OperationEvent {
+    Progress {
+        completed: usize,
+        total: usize,
+        current: String,
+    },
+    Finished {
+        copied: usize,
+        moved: usize,
+        skipped: usize,
+        errors: Vec<String>,
+        cancelled: bool,
+    },
+}
+
 struct AppState {
     window: adw::ApplicationWindow,
     header_title: gtk::Label,
@@ -91,6 +123,14 @@ struct AppState {
     search_options: RefCell<Option<SearchOptions>>,
     labels: RefCell<Labels>,
     file_clipboard: RefCell<Option<FileClipboard>>,
+    operation_queue: RefCell<VecDeque<OperationRequest>>,
+    operation_rx: RefCell<Option<Receiver<OperationEvent>>>,
+    operation_cancel: RefCell<Option<Arc<AtomicBool>>>,
+    operation_active: Cell<bool>,
+    operation_revealer: gtk::Revealer,
+    operation_label: gtk::Label,
+    operation_progress: gtk::ProgressBar,
+    operation_cancel_button: gtk::Button,
     search_rx: RefCell<Option<Receiver<SearchEvent>>>,
     search_cancel: RefCell<Option<Arc<AtomicBool>>>,
 }
@@ -361,9 +401,31 @@ fn build_ui(application: &adw::Application) {
     status.set_margin_end(10);
     status.add_css_class("dim-label");
 
+    let operation_label = gtk::Label::new(None);
+    operation_label.set_xalign(0.0);
+    operation_label.set_ellipsize(gtk::pango::EllipsizeMode::End);
+    operation_label.set_hexpand(true);
+    let operation_progress = gtk::ProgressBar::new();
+    operation_progress.set_valign(gtk::Align::Center);
+    operation_progress.set_hexpand(true);
+    let operation_cancel_button = gtk::Button::with_label("Cancel");
+    let operation_row = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+    operation_row.set_margin_top(4);
+    operation_row.set_margin_bottom(4);
+    operation_row.set_margin_start(10);
+    operation_row.set_margin_end(10);
+    operation_row.append(&operation_label);
+    operation_row.append(&operation_progress);
+    operation_row.append(&operation_cancel_button);
+    let operation_revealer = gtk::Revealer::new();
+    operation_revealer.set_transition_type(gtk::RevealerTransitionType::SlideUp);
+    operation_revealer.set_reveal_child(false);
+    operation_revealer.set_child(Some(&operation_row));
+
     let content = gtk::Box::new(gtk::Orientation::Vertical, 0);
     content.append(&location_box);
     content.append(&paned);
+    content.append(&operation_revealer);
     content.append(&status);
 
     let toolbar = adw::ToolbarView::new();
@@ -412,6 +474,14 @@ fn build_ui(application: &adw::Application) {
         search_options: RefCell::new(None),
         labels: RefCell::new(Labels::load()),
         file_clipboard: RefCell::new(None),
+        operation_queue: RefCell::new(VecDeque::new()),
+        operation_rx: RefCell::new(None),
+        operation_cancel: RefCell::new(None),
+        operation_active: Cell::new(false),
+        operation_revealer,
+        operation_label,
+        operation_progress,
+        operation_cancel_button: operation_cancel_button.clone(),
         search_rx: RefCell::new(None),
         search_cancel: RefCell::new(None),
     });
@@ -446,6 +516,27 @@ fn build_ui(application: &adw::Application) {
         if let Some(state) = weak.upgrade() {
             state.edit_labels_for_selection();
         }
+    });
+    let weak = Rc::downgrade(&state);
+    operation_cancel_button.connect_clicked(move |_| {
+        if let Some(state) = weak.upgrade() {
+            state.request_operation_cancel();
+        }
+    });
+    let weak = Rc::downgrade(&state);
+    glib::timeout_add_local(std::time::Duration::from_millis(50), move || {
+        if let Some(state) = weak.upgrade() {
+            let events = state
+                .operation_rx
+                .borrow()
+                .as_ref()
+                .map(|receiver| receiver.try_iter().collect::<Vec<_>>())
+                .unwrap_or_default();
+            for event in events {
+                state.handle_operation_event(event);
+            }
+        }
+        ControlFlow::Continue
     });
     let weak = Rc::downgrade(&state);
     back_button.connect_clicked(move |_| {
@@ -1309,65 +1400,138 @@ impl AppState {
             self.status.set_text("Nothing to paste");
             return;
         };
-        let mut copied = 0usize;
-        let mut moved = 0usize;
-        let mut skipped = 0usize;
-        let mut errors = Vec::new();
-        for source in &clipboard.paths {
-            if !source.exists() {
-                errors.push(format!("{} no longer exists", source.display()));
-                continue;
+        let request = OperationRequest {
+            sources: clipboard.paths,
+            destination: destination_directory,
+            cut: clipboard.cut,
+            policy: ConflictPolicy::KeepBoth,
+        };
+        if operation_has_conflicts(&request) {
+            self.ask_conflict_policy(request);
+        } else {
+            self.enqueue_operation(request);
+        }
+    }
+
+    fn ask_conflict_policy(self: &Rc<Self>, request: OperationRequest) {
+        let dialog = adw::MessageDialog::new(
+            Some(&self.window),
+            Some("File Already Exists"),
+            Some("Some items already exist in the destination folder."),
+        );
+        dialog.add_response("cancel", "Cancel");
+        dialog.add_response("skip", "Skip Existing");
+        dialog.add_response("keep-both", "Keep Both");
+        dialog.add_response("replace", "Replace");
+        dialog.set_response_appearance("replace", adw::ResponseAppearance::Destructive);
+        dialog.set_default_response(Some("keep-both"));
+        dialog.set_close_response("cancel");
+        let weak = Rc::downgrade(self);
+        dialog.connect_response(None, move |dialog: &adw::MessageDialog, response| {
+            if let Some(state) = weak.upgrade() {
+                let policy = match response {
+                    "skip" => Some(ConflictPolicy::Skip),
+                    "keep-both" => Some(ConflictPolicy::KeepBoth),
+                    "replace" => Some(ConflictPolicy::Replace),
+                    _ => None,
+                };
+                if let Some(policy) = policy {
+                    let mut request = request.clone();
+                    request.policy = policy;
+                    state.enqueue_operation(request);
+                }
             }
-            let Some(name) = source.file_name() else {
-                continue;
-            };
-            if source.is_dir() && destination_directory.starts_with(source) {
-                errors.push(format!("{} is inside itself", source.display()));
-                continue;
-            }
-            if clipboard.cut {
-                if source.parent() == Some(destination_directory.as_path()) {
-                    skipped += 1;
-                    continue;
-                }
-                let destination = destination_directory.join(name);
-                if destination.exists() {
-                    errors.push(format!("{} already exists", destination.display()));
-                    continue;
-                }
-                match move_path(source, &destination) {
-                    Ok(()) => moved += 1,
-                    Err(error) => errors.push(format!("{}: {error}", source.display())),
-                }
-            } else {
-                let destination = copy_destination(&destination_directory, source);
-                match copy_recursive(source, &destination) {
-                    Ok(()) => copied += 1,
-                    Err(error) => errors.push(format!("{}: {error}", source.display())),
-                }
-            }
-        }
-        let mut parts = Vec::new();
-        if copied > 0 {
-            parts.push(format!("copied {copied}"));
-        }
-        if moved > 0 {
-            parts.push(format!("moved {moved}"));
-        }
-        if skipped > 0 {
-            parts.push(format!("skipped {skipped}"));
-        }
-        if parts.is_empty() {
-            parts.push("nothing pasted".to_string());
-        }
-        if !errors.is_empty() {
-            parts.push(errors[0].clone());
-        }
-        self.status.set_text(&parts.join(" · "));
-        if clipboard.cut && moved > 0 {
+            dialog.close();
+        });
+        dialog.present();
+    }
+
+    fn enqueue_operation(self: &Rc<Self>, request: OperationRequest) {
+        if request.cut {
             *self.file_clipboard.borrow_mut() = None;
         }
-        self.reload_current();
+        if self.operation_active.get() {
+            self.operation_queue.borrow_mut().push_back(request);
+            self.status.set_text("File operation queued");
+            return;
+        }
+        self.start_operation(request);
+    }
+
+    fn start_operation(self: &Rc<Self>, request: OperationRequest) {
+        self.operation_active.set(true);
+        let cancel = Arc::new(AtomicBool::new(false));
+        *self.operation_cancel.borrow_mut() = Some(cancel.clone());
+        let (sender, receiver) = mpsc::channel();
+        *self.operation_rx.borrow_mut() = Some(receiver);
+        self.operation_revealer.set_reveal_child(true);
+        self.operation_label.set_text("Preparing file operation…");
+        self.operation_progress.set_fraction(0.0);
+        self.operation_cancel_button.set_sensitive(true);
+        std::thread::spawn(move || run_operation(request, cancel, sender));
+    }
+
+    fn request_operation_cancel(&self) {
+        if let Some(cancel) = self.operation_cancel.borrow().as_ref() {
+            cancel.store(true, Ordering::Relaxed);
+            self.operation_cancel_button.set_sensitive(false);
+            self.operation_label.set_text("Cancelling…");
+        }
+    }
+
+    fn handle_operation_event(self: &Rc<Self>, event: OperationEvent) {
+        match event {
+            OperationEvent::Progress {
+                completed,
+                total,
+                current,
+            } => {
+                if total > 0 {
+                    self.operation_progress
+                        .set_fraction(completed as f64 / total as f64);
+                }
+                self.operation_label
+                    .set_text(&format!("{current} — {completed}/{total}"));
+            }
+            OperationEvent::Finished {
+                copied,
+                moved,
+                skipped,
+                errors,
+                cancelled,
+            } => {
+                self.operation_rx.borrow_mut().take();
+                self.operation_cancel.borrow_mut().take();
+                self.operation_active.set(false);
+                let mut parts = Vec::new();
+                if copied > 0 {
+                    parts.push(format!("copied {copied}"));
+                }
+                if moved > 0 {
+                    parts.push(format!("moved {moved}"));
+                }
+                if skipped > 0 {
+                    parts.push(format!("skipped {skipped}"));
+                }
+                if cancelled {
+                    parts.push("cancelled".to_string());
+                }
+                if !errors.is_empty() {
+                    parts.push(format!("{} failed: {}", errors.len(), errors[0]));
+                }
+                if parts.is_empty() {
+                    parts.push("operation complete".to_string());
+                }
+                self.status.set_text(&parts.join(" · "));
+                let next = self.operation_queue.borrow_mut().pop_front();
+                if let Some(next) = next {
+                    self.start_operation(next);
+                } else {
+                    self.operation_revealer.set_reveal_child(false);
+                }
+                self.reload_current();
+            }
+        }
     }
 
     fn trash_selected(self: &Rc<Self>) {
@@ -2007,6 +2171,7 @@ fn copy_destination(directory: &std::path::Path, source: &std::path::Path) -> Pa
     unreachable!()
 }
 
+#[cfg(test)]
 fn copy_recursive(source: &std::path::Path, destination: &std::path::Path) -> std::io::Result<()> {
     let metadata = std::fs::symlink_metadata(source)?;
     if metadata.file_type().is_symlink() {
@@ -2024,14 +2189,6 @@ fn copy_recursive(source: &std::path::Path, destination: &std::path::Path) -> st
     Ok(())
 }
 
-fn move_path(source: &std::path::Path, destination: &std::path::Path) -> std::io::Result<()> {
-    if std::fs::rename(source, destination).is_ok() {
-        return Ok(());
-    }
-    copy_recursive(source, destination)?;
-    remove_path(source)
-}
-
 fn remove_path(path: &std::path::Path) -> std::io::Result<()> {
     let metadata = std::fs::symlink_metadata(path)?;
     if metadata.is_dir() {
@@ -2039,6 +2196,212 @@ fn remove_path(path: &std::path::Path) -> std::io::Result<()> {
     } else {
         std::fs::remove_file(path)
     }
+}
+
+fn operation_has_conflicts(request: &OperationRequest) -> bool {
+    request.sources.iter().any(|source| {
+        let Some(name) = source.file_name() else {
+            return false;
+        };
+        if source.parent() == Some(request.destination.as_path()) {
+            return false;
+        }
+        request.destination.join(name).exists()
+    })
+}
+
+struct OperationProgress<'a> {
+    sender: &'a Sender<OperationEvent>,
+    total: usize,
+    completed: usize,
+}
+
+impl OperationProgress<'_> {
+    fn advance(&mut self, path: &std::path::Path, count: usize) {
+        self.completed = (self.completed + count).min(self.total);
+        let current = path
+            .file_name()
+            .map(|name| name.to_string_lossy().to_string())
+            .unwrap_or_else(|| path.display().to_string());
+        let _ = self.sender.send(OperationEvent::Progress {
+            completed: self.completed,
+            total: self.total,
+            current,
+        });
+    }
+}
+
+fn count_operation_path(path: &std::path::Path) -> usize {
+    let Ok(metadata) = std::fs::symlink_metadata(path) else {
+        return 1;
+    };
+    if metadata.is_dir() {
+        1 + std::fs::read_dir(path)
+            .map(|entries| {
+                entries
+                    .filter_map(Result::ok)
+                    .map(|entry| count_operation_path(&entry.path()))
+                    .sum::<usize>()
+            })
+            .unwrap_or(0)
+    } else {
+        1
+    }
+}
+
+fn copy_tree_operation(
+    source: &std::path::Path,
+    destination: &std::path::Path,
+    cancel: &AtomicBool,
+    progress: &mut OperationProgress<'_>,
+) -> Result<(), String> {
+    if cancel.load(Ordering::Relaxed) {
+        return Err("Cancelled".to_string());
+    }
+    let metadata = std::fs::symlink_metadata(source)
+        .map_err(|error| format!("{}: {error}", source.display()))?;
+    if metadata.file_type().is_symlink() {
+        let target =
+            std::fs::read_link(source).map_err(|error| format!("{}: {error}", source.display()))?;
+        std::os::unix::fs::symlink(target, destination)
+            .map_err(|error| format!("{}: {error}", destination.display()))?;
+        progress.advance(source, 1);
+    } else if metadata.is_dir() {
+        std::fs::create_dir_all(destination)
+            .map_err(|error| format!("{}: {error}", destination.display()))?;
+        progress.advance(source, 1);
+        let entries =
+            std::fs::read_dir(source).map_err(|error| format!("{}: {error}", source.display()))?;
+        for entry in entries {
+            let entry = entry.map_err(|error| format!("{}: {error}", source.display()))?;
+            copy_tree_operation(
+                &entry.path(),
+                &destination.join(entry.file_name()),
+                cancel,
+                progress,
+            )?;
+        }
+    } else {
+        std::fs::copy(source, destination)
+            .map_err(|error| format!("{}: {error}", source.display()))?;
+        progress.advance(source, 1);
+    }
+    Ok(())
+}
+
+fn move_operation(
+    source: &std::path::Path,
+    destination: &std::path::Path,
+    cancel: &AtomicBool,
+    progress: &mut OperationProgress<'_>,
+) -> Result<(), String> {
+    if cancel.load(Ordering::Relaxed) {
+        return Err("Cancelled".to_string());
+    }
+    if std::fs::rename(source, destination).is_ok() {
+        let count = count_operation_path(source);
+        progress.advance(source, count);
+        return Ok(());
+    }
+    copy_tree_operation(source, destination, cancel, progress)?;
+    remove_path(source).map_err(|error| format!("{}: {error}", source.display()))
+}
+
+fn run_operation(
+    request: OperationRequest,
+    cancel: Arc<AtomicBool>,
+    sender: Sender<OperationEvent>,
+) {
+    let total = request
+        .sources
+        .iter()
+        .map(|source| count_operation_path(source))
+        .sum::<usize>();
+    let mut progress = OperationProgress {
+        sender: &sender,
+        total,
+        completed: 0,
+    };
+    let mut copied = 0usize;
+    let mut moved = 0usize;
+    let mut skipped = 0usize;
+    let mut errors = Vec::new();
+    let mut cancelled = false;
+
+    for source in &request.sources {
+        if cancel.load(Ordering::Relaxed) {
+            cancelled = true;
+            break;
+        }
+        if !source.exists() {
+            errors.push(format!("{} no longer exists", source.display()));
+            continue;
+        }
+        if source.is_dir() && request.destination.starts_with(source) {
+            errors.push(format!("{} is inside itself", source.display()));
+            continue;
+        }
+        let Some(name) = source.file_name() else {
+            continue;
+        };
+        if request.cut && source.parent() == Some(request.destination.as_path()) {
+            skipped += 1;
+            progress.advance(source, count_operation_path(source));
+            continue;
+        }
+        let mut destination = request.destination.join(name);
+        if destination.exists() {
+            if !request.cut && source.parent() == Some(request.destination.as_path()) {
+                destination = copy_destination(&request.destination, source);
+            } else {
+                match request.policy {
+                    ConflictPolicy::Replace => {
+                        if let Err(error) = remove_path(&destination) {
+                            errors.push(format!("{}: {error}", destination.display()));
+                            continue;
+                        }
+                    }
+                    ConflictPolicy::Skip => {
+                        skipped += 1;
+                        progress.advance(source, count_operation_path(source));
+                        continue;
+                    }
+                    ConflictPolicy::KeepBoth => {
+                        destination = copy_destination(&request.destination, source);
+                    }
+                }
+            }
+        }
+        let result = if request.cut {
+            move_operation(source, &destination, &cancel, &mut progress)
+        } else {
+            copy_tree_operation(source, &destination, &cancel, &mut progress)
+        };
+        match result {
+            Ok(()) => {
+                if request.cut {
+                    moved += 1;
+                } else {
+                    copied += 1;
+                }
+            }
+            Err(error) => {
+                if cancel.load(Ordering::Relaxed) {
+                    cancelled = true;
+                    break;
+                }
+                errors.push(format!("{}: {error}", source.display()));
+            }
+        }
+    }
+
+    let _ = sender.send(OperationEvent::Finished {
+        copied,
+        moved,
+        skipped,
+        errors,
+        cancelled,
+    });
 }
 
 fn is_office_kind(kind: &str) -> bool {
@@ -2219,6 +2582,35 @@ mod tests {
         std::fs::write(&first, "two").unwrap();
         let second = copy_destination(&root, &source);
         assert_eq!(second.file_name().unwrap(), "notes (copy 2).txt");
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn queued_operation_copies_and_reports_completion() {
+        let root = temp_fixture();
+        let source = root.join("source.txt");
+        let destination = root.join("destination");
+        std::fs::create_dir_all(&destination).unwrap();
+        std::fs::write(&source, "queued").unwrap();
+        let request = OperationRequest {
+            sources: vec![source],
+            destination: destination.clone(),
+            cut: false,
+            policy: ConflictPolicy::KeepBoth,
+        };
+        let (sender, receiver) = std::sync::mpsc::channel();
+        run_operation(request, Arc::new(AtomicBool::new(false)), sender);
+        let mut copied = 0;
+        for event in receiver {
+            if let OperationEvent::Finished { copied: count, .. } = event {
+                copied = count;
+            }
+        }
+        assert_eq!(copied, 1);
+        assert_eq!(
+            std::fs::read_to_string(destination.join("source.txt")).unwrap(),
+            "queued"
+        );
         std::fs::remove_dir_all(root).unwrap();
     }
 

@@ -49,13 +49,13 @@ foundation.
 
 ### Reliability
 
-- [ ] Operation queue with progress and cancellation
-- [ ] Overwrite/skip/keep-both conflict handling
-- [ ] Cross-filesystem move handling
+- [x] Operation queue with progress and cancellation for copy/move
+- [x] Overwrite/skip/keep-both conflict handling
+- [x] Cross-filesystem move handling
 - [ ] Explicit symlink and permission policy
 - [ ] Retry and clear error messages
 - [ ] File monitoring and safe refresh during external changes
-- [ ] Async directory enumeration for large folders
+- [x] Async directory enumeration for large folders
 
 ### Search
 
