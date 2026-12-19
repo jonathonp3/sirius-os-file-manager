@@ -21,6 +21,9 @@
   </categories>
   <url type="homepage">https://github.com/jonathonp3/sirius-os-file-manager</url>
   <releases>
+    <release version="0.1.19" date="2026-12-19">
+      <description><p>Make Ctrl+-/Ctrl+=/Ctrl+0 zoom the active view: icon view and list view now have separate persisted zoom levels, with list icons adjustable up to 96px.</p></description>
+    </release>
     <release version="0.1.18" date="2026-12-19">
       <description><p>Make the left sidebar resizable down to 120px and ellipsize long sidebar labels such as Nextcloud sync folder names when narrowed.</p></description>
     </release>

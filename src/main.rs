@@ -26,6 +26,8 @@ const ICON_ZOOM_LEVELS: &[(i32, u32, i32)] = &[
     (96, 132, 16),
 ];
 const DEFAULT_ICON_ZOOM: usize = 3;
+const LIST_ZOOM_LEVELS: &[i32] = &[16, 20, 24, 32, 48, 64, 96];
+const DEFAULT_LIST_ZOOM: usize = 2;
 
 mod search;
 use search::{FileTypeFilter, SearchEvent, SearchHit, SearchOptions};
@@ -203,6 +205,7 @@ struct AppState {
     connections: RefCell<ConnectionStore>,
     settings: RefCell<Settings>,
     icon_zoom: Cell<usize>,
+    list_zoom: Cell<usize>,
     undo_stack: RefCell<Vec<UndoEntry>>,
     theme_provider: gtk::CssProvider,
     hidden_toggle: gtk::CheckButton,
@@ -589,6 +592,9 @@ fn build_ui(application: &adw::Application) {
     let initial_icon_zoom = settings
         .icon_zoom
         .min(ICON_ZOOM_LEVELS.len().saturating_sub(1));
+    let initial_list_zoom = settings
+        .list_zoom
+        .min(LIST_ZOOM_LEVELS.len().saturating_sub(1));
     let state = Rc::new(AppState {
         window: window.clone(),
         header_title: header_title.clone(),
@@ -647,6 +653,7 @@ fn build_ui(application: &adw::Application) {
         connections: RefCell::new(connections),
         settings: RefCell::new(settings),
         icon_zoom: Cell::new(initial_icon_zoom),
+        list_zoom: Cell::new(initial_list_zoom),
         undo_stack: RefCell::new(Vec::new()),
         theme_provider: theme_provider.clone(),
         hidden_toggle: hidden_toggle.clone(),
@@ -2304,6 +2311,23 @@ impl AppState {
         }
     }
 
+    fn set_list_zoom(self: &Rc<Self>, index: usize) {
+        let index = index.min(LIST_ZOOM_LEVELS.len().saturating_sub(1));
+        if self.list_zoom.get() == index {
+            self.status.set_text(&format!(
+                "List icon size is already {}px",
+                LIST_ZOOM_LEVELS[index]
+            ));
+            return;
+        }
+        self.list_zoom.set(index);
+        self.settings.borrow_mut().list_zoom = index;
+        self.save_settings();
+        self.reload_current();
+        self.status
+            .set_text(&format!("List icon size: {}px", LIST_ZOOM_LEVELS[index]));
+    }
+
     fn set_icon_zoom(self: &Rc<Self>, index: usize) {
         let index = index.min(ICON_ZOOM_LEVELS.len().saturating_sub(1));
         if self.icon_zoom.get() == index {
@@ -2322,15 +2346,27 @@ impl AppState {
     }
 
     fn zoom_in(self: &Rc<Self>) {
-        self.set_icon_zoom(self.icon_zoom.get() + 1);
+        if self.icons_toggle.is_active() {
+            self.set_icon_zoom(self.icon_zoom.get() + 1);
+        } else {
+            self.set_list_zoom(self.list_zoom.get() + 1);
+        }
     }
 
     fn zoom_out(self: &Rc<Self>) {
-        self.set_icon_zoom(self.icon_zoom.get().saturating_sub(1));
+        if self.icons_toggle.is_active() {
+            self.set_icon_zoom(self.icon_zoom.get().saturating_sub(1));
+        } else {
+            self.set_list_zoom(self.list_zoom.get().saturating_sub(1));
+        }
     }
 
     fn zoom_reset(self: &Rc<Self>) {
-        self.set_icon_zoom(DEFAULT_ICON_ZOOM);
+        if self.icons_toggle.is_active() {
+            self.set_icon_zoom(DEFAULT_ICON_ZOOM);
+        } else {
+            self.set_list_zoom(DEFAULT_LIST_ZOOM);
+        }
     }
 
     fn select_all(&self) {
@@ -3883,6 +3919,11 @@ fn file_list_factory() -> gtk::SignalListItemFactory {
         let Some((icon, name, detail)) = row_widgets(list_item) else {
             return;
         };
+        let zoom = CURRENT_APP
+            .with(|slot| slot.borrow().as_ref().map(|state| state.list_zoom.get()))
+            .unwrap_or(DEFAULT_LIST_ZOOM)
+            .min(LIST_ZOOM_LEVELS.len().saturating_sub(1));
+        icon.set_pixel_size(LIST_ZOOM_LEVELS[zoom]);
         if let Some(entry_icon) = entry.icon.as_ref() {
             icon.set_from_gicon(entry_icon);
         } else if entry.is_dir {

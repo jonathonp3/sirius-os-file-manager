@@ -11,6 +11,7 @@ pub struct Settings {
     pub use_search_index: bool,
     pub theme_path: Option<String>,
     pub icon_zoom: usize,
+    pub list_zoom: usize,
 }
 
 impl Default for Settings {
@@ -22,6 +23,7 @@ impl Default for Settings {
             use_search_index: false,
             theme_path: None,
             icon_zoom: 3,
+            list_zoom: 2,
         }
     }
 }
@@ -56,6 +58,7 @@ mod tests {
         assert!(!settings.icon_view);
         assert!(settings.theme_path.is_none());
         assert_eq!(settings.icon_zoom, 3);
+        assert_eq!(settings.list_zoom, 2);
         let parsed: Settings = serde_json::from_str("{}").unwrap();
         assert!(parsed.folders_first);
     }

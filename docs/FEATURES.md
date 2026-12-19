@@ -20,7 +20,7 @@ foundation.
 ### Views and sidebar
 
 - [x] Icon view
-- [x] Adjustable icon sizes with Ctrl+-, Ctrl+=, and Ctrl+0
+- [x] Adjustable icon sizes in icon and list views with Ctrl+-, Ctrl+=, and Ctrl+0
 - [ ] Detailed list view with sortable columns
 - [ ] Sorting by name, type, size, modified time, and permissions
 - [x] Sort folders before files by default, with an optional toggle
