@@ -14,6 +14,7 @@ pub struct Settings {
     pub list_zoom: usize,
     pub window_width: Option<i32>,
     pub window_height: Option<i32>,
+    pub show_fstab_mounts: bool,
 }
 
 impl Default for Settings {
@@ -28,6 +29,7 @@ impl Default for Settings {
             list_zoom: 2,
             window_width: None,
             window_height: None,
+            show_fstab_mounts: true,
         }
     }
 }
@@ -65,6 +67,7 @@ mod tests {
         assert_eq!(settings.list_zoom, 2);
         assert!(settings.window_width.is_none());
         assert!(settings.window_height.is_none());
+        assert!(settings.show_fstab_mounts);
         let parsed: Settings = serde_json::from_str("{}").unwrap();
         assert!(parsed.folders_first);
     }

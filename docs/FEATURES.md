@@ -84,7 +84,8 @@ foundation.
 
 ### Devices and mounts
 
-- [ ] Mount, unmount, and eject drives
+- [x] Mount, unmount, and eject drives
+- [x] Mounted drives in sidebar with optional fstab-mount hiding
 - [ ] Removable media handling
 - [ ] MTP, camera, and iPhone/AFC devices when GVfs backends are installed
 

@@ -50,6 +50,7 @@ struct Place {
     label: String,
     icon: String,
     file: gio::File,
+    mount: Option<gio::Mount>,
 }
 
 #[derive(Clone)]
@@ -227,6 +228,7 @@ struct AppState {
     active_tab: Cell<usize>,
     tab_bar: gtk::Box,
     sidebar: gtk::ListBox,
+    volume_monitor: gio::VolumeMonitor,
     connections: RefCell<ConnectionStore>,
     settings: RefCell<Settings>,
     icon_zoom: Cell<usize>,
@@ -388,7 +390,7 @@ fn build_ui(application: &adw::Application) {
     sidebar.add_css_class("navigation-sidebar");
     sidebar.set_selection_mode(gtk::SelectionMode::Single);
     let connections = ConnectionStore::load();
-    let mut places = build_places();
+    let mut places = build_places(settings.show_fstab_mounts);
     append_saved_places(&mut places, &connections);
     for place in &places {
         sidebar.append(&place_row(place));
@@ -676,6 +678,7 @@ fn build_ui(application: &adw::Application) {
         active_tab: Cell::new(0),
         tab_bar: tab_bar.clone(),
         sidebar: sidebar.clone(),
+        volume_monitor: gio::VolumeMonitor::get(),
         connections: RefCell::new(connections),
         settings: RefCell::new(settings),
         icon_zoom: Cell::new(initial_icon_zoom),
@@ -727,6 +730,24 @@ fn build_ui(application: &adw::Application) {
     });
     add_state_action(&window, "copy-to", &state, |state| {
         state.choose_transfer_destination(false)
+    });
+    let weak = Rc::downgrade(&state);
+    state.volume_monitor.connect_mount_added(move |_, _| {
+        if let Some(state) = weak.upgrade() {
+            state.refresh_sidebar();
+        }
+    });
+    let weak = Rc::downgrade(&state);
+    state.volume_monitor.connect_mount_removed(move |_, _| {
+        if let Some(state) = weak.upgrade() {
+            state.refresh_sidebar();
+        }
+    });
+    let weak = Rc::downgrade(&state);
+    state.volume_monitor.connect_mount_changed(move |_, _| {
+        if let Some(state) = weak.upgrade() {
+            state.refresh_sidebar();
+        }
     });
     add_state_action(&window, "undo", &state, |state| state.undo_last());
     add_state_action(&window, "compress-zip", &state, |state| {
@@ -1625,9 +1646,26 @@ impl AppState {
                 }
             }
         });
+        let fstab_row = adw::SwitchRow::new();
+        fstab_row.set_title("Show fstab-mounted drives");
+        fstab_row.set_subtitle(
+            "Show fixed/internal drives from fstab; removable USB drives always appear",
+        );
+        fstab_row.set_active(self.settings.borrow().show_fstab_mounts);
+        let weak = Rc::downgrade(self);
+        fstab_row.connect_active_notify(move |row| {
+            if let Some(state) = weak.upgrade() {
+                if state.settings.borrow().show_fstab_mounts != row.is_active() {
+                    state.settings.borrow_mut().show_fstab_mounts = row.is_active();
+                    state.save_settings();
+                    state.refresh_sidebar();
+                }
+            }
+        });
         view_group.add(&hidden_row);
         view_group.add(&folders_row);
         view_group.add(&icons_row);
+        view_group.add(&fstab_row);
 
         let appearance_group = adw::PreferencesGroup::new();
         appearance_group.set_title("Appearance");
@@ -1863,7 +1901,7 @@ impl AppState {
     }
 
     fn refresh_sidebar(self: &Rc<Self>) {
-        let mut places = build_places();
+        let mut places = build_places(self.settings.borrow().show_fstab_mounts);
         {
             let connections = self.connections.borrow();
             append_saved_places(&mut places, &connections);
@@ -2518,6 +2556,86 @@ impl AppState {
             dialog.close();
         });
         dialog.present();
+    }
+
+    fn show_mount_context_menu(
+        self: &Rc<Self>,
+        mount: gio::Mount,
+        parent: &gtk::Widget,
+        x: f64,
+        y: f64,
+    ) {
+        let popover = gtk::Popover::new();
+        popover.set_has_arrow(false);
+        let menu = gtk::Box::new(gtk::Orientation::Vertical, 0);
+        menu.set_margin_top(6);
+        menu.set_margin_bottom(6);
+        menu.set_margin_start(6);
+        menu.set_margin_end(6);
+        menu.set_size_request(190, -1);
+        let weak = Rc::downgrade(self);
+        let root = mount.root();
+        menu.append(&context_menu_button(
+            "Open",
+            weak.clone(),
+            &popover,
+            move |state| state.navigate_to(root.clone(), true),
+        ));
+        if mount.can_unmount() {
+            let mount_for_action = mount.clone();
+            menu.append(&context_menu_button(
+                "Unmount",
+                weak.clone(),
+                &popover,
+                move |state| state.unmount_mount(&mount_for_action, false),
+            ));
+        }
+        if mount.can_eject() {
+            let mount_for_action = mount.clone();
+            menu.append(&context_menu_button(
+                "Eject",
+                weak,
+                &popover,
+                move |state| state.unmount_mount(&mount_for_action, true),
+            ));
+        }
+        popover.set_child(Some(&menu));
+        popover.set_parent(parent);
+        popover.set_pointing_to(Some(&gtk::gdk::Rectangle::new(x as i32, y as i32, 1, 1)));
+        popover.connect_closed(|popover| {
+            popover.unparent();
+        });
+        popover.popup();
+    }
+
+    fn unmount_mount(self: &Rc<Self>, mount: &gio::Mount, eject: bool) {
+        let operation = gtk::MountOperation::new(Some(&self.window));
+        let mount = mount.clone();
+        let weak = Rc::downgrade(self);
+        glib::spawn_future_local(async move {
+            let result = if eject {
+                mount
+                    .eject_with_operation_future(gio::MountUnmountFlags::NONE, Some(&operation))
+                    .await
+            } else {
+                mount
+                    .unmount_with_operation_future(gio::MountUnmountFlags::NONE, Some(&operation))
+                    .await
+            };
+            if let Some(state) = weak.upgrade() {
+                match result {
+                    Ok(()) => state.status.set_text(if eject {
+                        "Ejected drive"
+                    } else {
+                        "Unmounted drive"
+                    }),
+                    Err(error) => state.status.set_text(&format!(
+                        "Could not {} drive: {error}",
+                        if eject { "eject" } else { "unmount" }
+                    )),
+                }
+            }
+        });
     }
 
     fn new_document_dialog(self: &Rc<Self>) {
@@ -4592,6 +4710,7 @@ fn place(label: &str, icon: &str, file: gio::File) -> Place {
         label: label.to_string(),
         icon: icon.to_string(),
         file,
+        mount: None,
     }
 }
 
@@ -4612,6 +4731,27 @@ fn place_row(place: &Place) -> gtk::ListBoxRow {
     row_box.append(&label);
     row.set_child(Some(&row_box));
     row.set_activatable(true);
+    let gesture = gtk::GestureClick::new();
+    gesture.set_button(gtk::gdk::BUTTON_SECONDARY);
+    let row_for_gesture = row.clone();
+    gesture.connect_pressed(move |_, _, x, y| {
+        let Some(state) = CURRENT_APP.with(|slot| slot.borrow().clone()) else {
+            return;
+        };
+        let index = row_for_gesture.index();
+        if index < 0 {
+            return;
+        }
+        let mount = state
+            .places
+            .borrow()
+            .get(index as usize)
+            .and_then(|place| place.mount.clone());
+        if let Some(mount) = mount {
+            state.show_mount_context_menu(mount, row_for_gesture.upcast_ref::<gtk::Widget>(), x, y);
+        }
+    });
+    row.add_controller(gesture);
     row
 }
 
@@ -4625,7 +4765,7 @@ fn append_saved_places(places: &mut Vec<Place>, connections: &ConnectionStore) {
     }
 }
 
-fn build_places() -> Vec<Place> {
+fn build_places(show_fstab_mounts: bool) -> Vec<Place> {
     let mut places = vec![place(
         "Home",
         "user-home-symbolic",
@@ -4682,12 +4822,68 @@ fn build_places() -> Vec<Place> {
             gio::File::for_path(folder.path),
         ));
     }
+    append_mount_places(&mut places, show_fstab_mounts);
     places.push(place(
         "Trash",
         "user-trash-symbolic",
         gio::File::for_uri("trash:///"),
     ));
     places
+}
+
+fn append_mount_places(places: &mut Vec<Place>, show_fstab_mounts: bool) {
+    let monitor = gio::VolumeMonitor::get();
+    let mut mounts = monitor.mounts();
+    mounts.sort_by_key(|mount| {
+        mount
+            .sort_key()
+            .map(|key| key.to_string().to_ascii_lowercase())
+            .unwrap_or_else(|| mount.name().to_ascii_lowercase())
+    });
+    for mount in mounts {
+        if mount.is_shadowed() {
+            continue;
+        }
+        let root = mount.root();
+        let Some(path) = root.path() else {
+            continue;
+        };
+        if path == std::path::Path::new("/") {
+            continue;
+        }
+        if places
+            .iter()
+            .any(|place| place.file.path().as_deref() == Some(path.as_path()))
+        {
+            continue;
+        }
+        let removable = mount
+            .volume()
+            .and_then(|volume| volume.drive())
+            .map(|drive| drive.is_removable() || drive.is_media_removable())
+            .unwrap_or_else(|| path.starts_with("/run/media") || path.starts_with("/media"));
+        if !removable && !show_fstab_mounts {
+            continue;
+        }
+        let mut label = mount.name().to_string();
+        if label.trim().is_empty() {
+            label = path
+                .file_name()
+                .map(|name| name.to_string_lossy().to_string())
+                .unwrap_or_else(|| "Drive".to_string());
+        }
+        let icon = if removable {
+            "drive-removable-media-symbolic"
+        } else {
+            "drive-harddisk-symbolic"
+        };
+        places.push(Place {
+            label,
+            icon: icon.to_string(),
+            file: root,
+            mount: Some(mount),
+        });
+    }
 }
 
 fn file_from_text(text: &str) -> Option<gio::File> {

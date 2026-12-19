@@ -37,7 +37,9 @@ Early development. The initial 0.1 foundation currently provides:
 - Delete moves selected files to Trash; Shift+Delete permanently deletes
 - Remembers window size across launches
 - Double-click opens folders in Vela and files in the default application
-- Home, common XDG folders, Other Locations, Network, and Trash sidebar shortcuts
+- Home, common XDG folders, Other Locations, Network, Trash, and mounted-drive sidebar shortcuts
+- Settings option to show or hide fstab-mounted internal drives while keeping removable USB drives visible
+- Right-click mount entries to Open, Unmount, or Eject
 - Connect to Server with protocol, server/IP, username, port, and path fields for SFTP, SMB/CIFS, FTP, WebDAV/WebDAVS, NFS, and Nextcloud
 - Nextcloud Desktop sync folders listed in the sidebar
 - Resizable sidebar with ellipsized labels when narrowed
