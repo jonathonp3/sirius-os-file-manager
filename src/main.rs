@@ -18,6 +18,14 @@ use libadwaita::prelude::*;
 
 const APP_ID: &str = "org.siriusos.Vela";
 const FILE_ATTRIBUTES: &str = "standard::name,standard::display-name,standard::type,standard::icon,standard::content-type,standard::is-hidden,standard::size,time::modified";
+const ICON_ZOOM_LEVELS: &[(i32, u32, i32)] = &[
+    (32, 56, 10),
+    (40, 68, 10),
+    (48, 80, 10),
+    (64, 100, 12),
+    (96, 132, 16),
+];
+const DEFAULT_ICON_ZOOM: usize = 2;
 
 mod search;
 use search::{FileTypeFilter, SearchEvent, SearchHit, SearchOptions};
@@ -200,6 +208,7 @@ struct AppState {
     sidebar: gtk::ListBox,
     connections: RefCell<ConnectionStore>,
     settings: RefCell<Settings>,
+    icon_zoom: Cell<usize>,
     undo_stack: RefCell<Vec<UndoEntry>>,
     theme_provider: gtk::CssProvider,
     hidden_toggle: gtk::CheckButton,
@@ -283,6 +292,17 @@ fn build_ui(application: &adw::Application) {
     let icons_toggle = gtk::CheckButton::with_label("Icon view");
     icons_toggle.set_active(settings.icon_view);
     options_box.append(&icons_toggle);
+    let zoom_box = gtk::Box::new(gtk::Orientation::Horizontal, 4);
+    let zoom_out_button = gtk::Button::from_icon_name("zoom-out-symbolic");
+    zoom_out_button.set_tooltip_text(Some("Smaller icons (Ctrl+-)"));
+    let zoom_in_button = gtk::Button::from_icon_name("zoom-in-symbolic");
+    zoom_in_button.set_tooltip_text(Some("Larger icons (Ctrl+=)"));
+    let zoom_reset_button = gtk::Button::with_label("Reset");
+    zoom_reset_button.set_tooltip_text(Some("Reset icon size (Ctrl+0)"));
+    zoom_box.append(&zoom_out_button);
+    zoom_box.append(&zoom_in_button);
+    zoom_box.append(&zoom_reset_button);
+    options_box.append(&zoom_box);
     let labels_button = gtk::Button::with_label("Labels…");
     labels_button.set_tooltip_text(Some("Edit labels for the selected item"));
     options_box.append(&labels_button);
@@ -571,6 +591,9 @@ fn build_ui(application: &adw::Application) {
         history: Vec::new(),
         history_index: 0,
     }];
+    let initial_icon_zoom = settings
+        .icon_zoom
+        .min(ICON_ZOOM_LEVELS.len().saturating_sub(1));
     let state = Rc::new(AppState {
         window: window.clone(),
         header_title: header_title.clone(),
@@ -628,6 +651,7 @@ fn build_ui(application: &adw::Application) {
         sidebar: sidebar.clone(),
         connections: RefCell::new(connections),
         settings: RefCell::new(settings),
+        icon_zoom: Cell::new(initial_icon_zoom),
         undo_stack: RefCell::new(Vec::new()),
         theme_provider: theme_provider.clone(),
         hidden_toggle: hidden_toggle.clone(),
@@ -693,6 +717,17 @@ fn build_ui(application: &adw::Application) {
     application.set_accels_for_action("win.delete-permanently", &["<Shift>Delete"]);
     application.set_accels_for_action("win.copy-path", &["<Control><Shift>c"]);
     application.set_accels_for_action("win.open-console", &["<Control><Alt>t"]);
+    application.set_accels_for_action(
+        "win.zoom-in",
+        &[
+            "<Control>plus",
+            "<Control><Shift>equal",
+            "<Control>equal",
+            "<Control>KP_Add",
+        ],
+    );
+    application.set_accels_for_action("win.zoom-out", &["<Control>minus", "<Control>KP_Subtract"]);
+    application.set_accels_for_action("win.zoom-reset", &["<Control>0"]);
     application.set_accels_for_action("win.select-all", &["<Control>a"]);
     application.set_accels_for_action("win.settings", &["<Control>comma"]);
 
@@ -705,6 +740,24 @@ fn build_ui(application: &adw::Application) {
                 .set_visible_child_name(if active { "grid" } else { "list" });
             state.settings.borrow_mut().icon_view = active;
             state.save_settings();
+        }
+    });
+    let weak = Rc::downgrade(&state);
+    zoom_out_button.connect_clicked(move |_| {
+        if let Some(state) = weak.upgrade() {
+            state.zoom_out();
+        }
+    });
+    let weak = Rc::downgrade(&state);
+    zoom_in_button.connect_clicked(move |_| {
+        if let Some(state) = weak.upgrade() {
+            state.zoom_in();
+        }
+    });
+    let weak = Rc::downgrade(&state);
+    zoom_reset_button.connect_clicked(move |_| {
+        if let Some(state) = weak.upgrade() {
+            state.zoom_reset();
         }
     });
     let weak = Rc::downgrade(&state);
@@ -2208,6 +2261,35 @@ impl AppState {
         for entry in entries {
             self.open_entry(entry);
         }
+    }
+
+    fn set_icon_zoom(self: &Rc<Self>, index: usize) {
+        let index = index.min(ICON_ZOOM_LEVELS.len().saturating_sub(1));
+        if self.icon_zoom.get() == index {
+            self.status.set_text(&format!(
+                "Icon size is already {}px",
+                ICON_ZOOM_LEVELS[index].0
+            ));
+            return;
+        }
+        self.icon_zoom.set(index);
+        self.settings.borrow_mut().icon_zoom = index;
+        self.save_settings();
+        self.reload_current();
+        self.status
+            .set_text(&format!("Icon size: {}px", ICON_ZOOM_LEVELS[index].0));
+    }
+
+    fn zoom_in(self: &Rc<Self>) {
+        self.set_icon_zoom(self.icon_zoom.get() + 1);
+    }
+
+    fn zoom_out(self: &Rc<Self>) {
+        self.set_icon_zoom(self.icon_zoom.get().saturating_sub(1));
+    }
+
+    fn zoom_reset(self: &Rc<Self>) {
+        self.set_icon_zoom(DEFAULT_ICON_ZOOM);
     }
 
     fn select_all(&self) {
@@ -3854,6 +3936,14 @@ fn icon_grid_factory() -> gtk::SignalListItemFactory {
         else {
             return;
         };
+        let zoom = CURRENT_APP
+            .with(|slot| slot.borrow().as_ref().map(|state| state.icon_zoom.get()))
+            .unwrap_or(DEFAULT_ICON_ZOOM)
+            .min(ICON_ZOOM_LEVELS.len().saturating_sub(1));
+        let (icon_size, cell_width, label_chars) = ICON_ZOOM_LEVELS[zoom];
+        icon.set_pixel_size(icon_size);
+        row.set_size_request(cell_width as i32, -1);
+        name.set_max_width_chars(label_chars);
         if let Some(entry_icon) = entry.icon.as_ref() {
             icon.set_from_gicon(entry_icon);
         } else if entry.is_dir {

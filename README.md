@@ -24,7 +24,8 @@ Early development. The initial 0.1 foundation currently provides:
 - Nautilus-style right-click file menu: Open, Cut, Copy, Move to, Copy to, Rename, Compress ZIP, Email, Trash, Delete Permanently, Properties, and Permissions
 - Nautilus-like row spacing in the list view
 - Compact single-line file rows for Nautilus-like density
-- Dense icon grid with 48px icons and about 19 items across on a full-size screen
+- Dense icon grid with 48px icons at the default zoom
+- Icon-view zoom: `Ctrl+-` smaller, `Ctrl+=` larger, `Ctrl+0` reset
 - Persistent scrollbars in the sidebar and main file/search views
 - Empty-space right-click menu: New Folder, new .txt/.md/.odt documents, Open With, Open in Console, Paste, and Select All
 - Empty-space left-click clears the current file selection
