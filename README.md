@@ -27,7 +27,7 @@ Early development. The initial 0.1 foundation currently provides:
 - Dense icon grid with 64px icons at the default zoom, about 19 folders across on a full-size screen
 - Icon-view and list-view zoom: `Ctrl+-` smaller, `Ctrl+=` larger, `Ctrl+0` reset; list icons go up to 96px
 - Persistent scrollbars in the sidebar and main file/search views
-- Empty-space right-click menu: New Folder, New Document templates from ~/Templates, a New Document name/format dialog, New Template dialog, Open With, Open in Console, Paste, and Select All
+- Empty-space right-click menu: New Folder, New Document name/format dialog, Open With, Open in Console, Paste, and Select All
 - Empty-space left-click clears the current file selection
 - Ctrl+Z undo for local copy, move, rename, new-folder, new-document, and compress operations
 - Settings window for persisted hidden-file, folder-first, icon-view, and search-index defaults

@@ -2520,8 +2520,8 @@ impl AppState {
         dialog.present();
     }
 
-    fn new_document_from_template(self: &Rc<Self>, template: PathBuf) {
-        let Some(folder) = self
+    fn new_document_dialog(self: &Rc<Self>) {
+        let Some(current_folder) = self
             .current_file
             .borrow()
             .as_ref()
@@ -2531,62 +2531,9 @@ impl AppState {
                 .set_text("New documents are available for local folders only");
             return;
         };
-        let destination = unique_template_destination(&folder, &template);
-        match std::fs::copy(&template, &destination) {
-            Ok(_) => {
-                if let Ok(metadata) = std::fs::metadata(&template) {
-                    let _ = std::fs::set_permissions(&destination, metadata.permissions());
-                }
-                self.push_undo(UndoEntry::NewFile {
-                    path: destination.clone(),
-                });
-                self.pending_selection.replace(Some(destination.clone()));
-                self.reload_current();
-                self.status.set_text(&format!(
-                    "Created {}",
-                    destination
-                        .file_name()
-                        .map(|name| name.to_string_lossy().to_string())
-                        .unwrap_or_else(|| "document".to_string())
-                ));
-            }
-            Err(error) => {
-                self.status
-                    .set_text(&format!("Could not create document: {error}"));
-            }
-        }
-    }
-
-    fn new_document_dialog(self: &Rc<Self>, as_template: bool) {
-        let current_folder = self
-            .current_file
-            .borrow()
-            .as_ref()
-            .and_then(|file| file.path());
-        if !as_template && current_folder.is_none() {
-            self.status
-                .set_text("New documents are available for local folders only");
-            return;
-        }
-        let templates_dir = if as_template {
-            match templates_directory() {
-                Ok(directory) => Some(directory),
-                Err(error) => {
-                    self.status.set_text(&error);
-                    return;
-                }
-            }
-        } else {
-            None
-        };
-
         let dialog = adw::MessageDialog::new(
             Some(&self.window),
-            Some(if as_template {
-                "New Template"
-            } else {
-                "New Document"
-            }),
+            Some("New Document"),
             Some("Enter a name and choose a format."),
         );
         let name_entry = gtk::Entry::new();
@@ -2602,12 +2549,6 @@ impl AppState {
             "OpenDocument Presentation (.odp)",
         ]);
         format.set_selected(1);
-        let also_current = gtk::CheckButton::with_label("Also create in current folder");
-        if !as_template {
-            also_current.set_visible(false);
-        } else if current_folder.is_none() {
-            also_current.set_sensitive(false);
-        }
         let grid = gtk::Grid::new();
         grid.set_column_spacing(10);
         grid.set_row_spacing(8);
@@ -2621,20 +2562,17 @@ impl AppState {
         grid.attach(&format_label, 0, 1, 1, 1);
         format.set_hexpand(true);
         grid.attach(&format, 1, 1, 1, 1);
-        grid.attach(&also_current, 0, 2, 2, 1);
         let error = gtk::Label::new(None);
         error.add_css_class("error");
         error.set_xalign(0.0);
         error.set_visible(false);
-        grid.attach(&error, 0, 3, 2, 1);
+        grid.attach(&error, 0, 2, 2, 1);
         dialog.set_extra_child(Some(&grid));
         dialog.add_response("cancel", "Cancel");
         dialog.add_response("create", "Create");
         dialog.set_default_response(Some("create"));
         dialog.set_close_response("cancel");
         let weak = Rc::downgrade(self);
-        let current_folder = current_folder.map(|path| path.to_path_buf());
-        let templates_dir = templates_dir.map(|path| path.to_path_buf());
         dialog.connect_response(None, move |dialog: &adw::MessageDialog, response| {
             if response != "create" {
                 dialog.close();
@@ -2661,22 +2599,7 @@ impl AppState {
                 _ => NewDocumentFormat::Text,
             };
             let file_name = document_file_name(&name, selected_format);
-            let destination_directory = if as_template {
-                let Some(directory) = templates_dir.as_ref() else {
-                    error.set_text("Could not find the Templates folder");
-                    error.set_visible(true);
-                    return;
-                };
-                directory.clone()
-            } else {
-                let Some(directory) = current_folder.as_ref() else {
-                    error.set_text("Open a local folder first");
-                    error.set_visible(true);
-                    return;
-                };
-                directory.clone()
-            };
-            let destination = unique_named_destination(&destination_directory, &file_name);
+            let destination = unique_named_destination(&current_folder, &file_name);
             if let Err(create_error) = create_document_file(&destination, selected_format) {
                 error.set_text(&create_error);
                 error.set_visible(true);
@@ -2685,31 +2608,8 @@ impl AppState {
             state.push_undo(UndoEntry::NewFile {
                 path: destination.clone(),
             });
-            let mut current_destination = None;
-            if as_template && also_current.is_active() {
-                if let Some(folder) = current_folder.as_ref() {
-                    if folder != &destination_directory {
-                        let extra = unique_named_destination(folder, &file_name);
-                        if let Err(copy_error) = create_document_file(&extra, selected_format) {
-                            state.status.set_text(&format!(
-                                "Template created, but current-folder copy failed: {copy_error}"
-                            ));
-                        } else {
-                            state.push_undo(UndoEntry::NewFile {
-                                path: extra.clone(),
-                            });
-                            current_destination = Some(extra);
-                        }
-                    }
-                }
-            }
-            if !as_template {
-                current_destination = Some(destination.clone());
-            }
-            if let Some(path) = current_destination {
-                state.pending_selection.replace(Some(path));
-                state.reload_current();
-            }
+            state.pending_selection.replace(Some(destination.clone()));
+            state.reload_current();
             state.status.set_text(&format!(
                 "Created {}",
                 destination
@@ -2738,47 +2638,11 @@ impl AppState {
             &popover,
             |state| state.new_folder(),
         ));
-        let new_document_label = gtk::Label::new(Some("New Document"));
-        new_document_label.set_xalign(0.0);
-        new_document_label.add_css_class("dim-label");
-        new_document_label.set_margin_top(6);
-        new_document_label.set_margin_bottom(2);
-        new_document_label.set_margin_start(10);
-        menu.append(&new_document_label);
-        let templates = template_files();
-        if templates.is_empty() {
-            let empty = gtk::Label::new(Some("No templates in ~/Templates"));
-            empty.set_xalign(0.0);
-            empty.add_css_class("dim-label");
-            empty.set_margin_start(10);
-            empty.set_margin_bottom(2);
-            menu.append(&empty);
-        } else {
-            for template in templates {
-                let label = template
-                    .file_name()
-                    .map(|name| name.to_string_lossy().to_string())
-                    .unwrap_or_else(|| "Template".to_string());
-                let template_for_action = template.clone();
-                menu.append(&context_menu_button(
-                    &label,
-                    weak.clone(),
-                    &popover,
-                    move |state| state.new_document_from_template(template_for_action.clone()),
-                ));
-            }
-        }
         menu.append(&context_menu_button(
             "New Document…",
             weak.clone(),
             &popover,
-            |state| state.new_document_dialog(false),
-        ));
-        menu.append(&context_menu_button(
-            "New Template…",
-            weak.clone(),
-            &popover,
-            |state| state.new_document_dialog(true),
+            |state| state.new_document_dialog(),
         ));
         menu.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
         menu.append(&context_menu_button(
@@ -3962,14 +3826,6 @@ fn archive_name_base(input: &str, extension: &str) -> String {
     }
 }
 
-fn templates_directory() -> Result<PathBuf, String> {
-    let directory = glib::user_special_dir(glib::UserDirectory::Templates)
-        .unwrap_or_else(|| glib::home_dir().join("Templates"));
-    std::fs::create_dir_all(&directory)
-        .map_err(|error| format!("Could not create Templates folder: {error}"))?;
-    Ok(directory)
-}
-
 fn document_file_name(name: &str, format: NewDocumentFormat) -> String {
     let Some(extension) = format.extension() else {
         return name.to_string();
@@ -4117,55 +3973,6 @@ fn create_open_document(path: &std::path::Path, format: NewDocumentFormat) -> Re
         let _ = std::fs::remove_file(path);
         Err("zip could not create the OpenDocument file".to_string())
     }
-}
-
-fn template_files() -> Vec<PathBuf> {
-    let Some(directory) = glib::user_special_dir(glib::UserDirectory::Templates) else {
-        return Vec::new();
-    };
-    let Ok(entries) = std::fs::read_dir(directory) else {
-        return Vec::new();
-    };
-    let mut templates: Vec<PathBuf> = entries
-        .filter_map(Result::ok)
-        .map(|entry| entry.path())
-        .filter(|path| {
-            path.is_file()
-                && path
-                    .file_name()
-                    .map(|name| !name.to_string_lossy().starts_with('.'))
-                    .unwrap_or(false)
-        })
-        .collect();
-    templates.sort_by_key(|path| {
-        path.file_name()
-            .map(|name| name.to_string_lossy().to_lowercase())
-            .unwrap_or_default()
-    });
-    templates
-}
-
-fn unique_template_destination(folder: &std::path::Path, template: &std::path::Path) -> PathBuf {
-    let name = template.file_name().unwrap_or_default();
-    let candidate = folder.join(name);
-    if !candidate.exists() {
-        return candidate;
-    }
-    let stem = template
-        .file_stem()
-        .map(|stem| stem.to_string_lossy().to_string())
-        .unwrap_or_else(|| "Document".to_string());
-    let extension = template
-        .extension()
-        .map(|extension| format!(".{}", extension.to_string_lossy()))
-        .unwrap_or_default();
-    for index in 1.. {
-        let candidate = folder.join(format!("{stem} ({index}){extension}"));
-        if !candidate.exists() {
-            return candidate;
-        }
-    }
-    unreachable!()
 }
 
 fn unique_archive_path(directory: &std::path::Path, base: &str, extension: &str) -> PathBuf {
