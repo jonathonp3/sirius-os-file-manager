@@ -44,6 +44,12 @@ struct FileEntry {
     icon: Option<gio::Icon>,
 }
 
+#[derive(Clone)]
+struct FileClipboard {
+    paths: Vec<PathBuf>,
+    cut: bool,
+}
+
 struct AppState {
     window: adw::ApplicationWindow,
     header_title: gtk::Label,
@@ -84,6 +90,7 @@ struct AppState {
     search_query: RefCell<Option<String>>,
     search_options: RefCell<Option<SearchOptions>>,
     labels: RefCell<Labels>,
+    file_clipboard: RefCell<Option<FileClipboard>>,
     search_rx: RefCell<Option<Receiver<SearchEvent>>>,
     search_cancel: RefCell<Option<Arc<AtomicBool>>>,
 }
@@ -142,10 +149,25 @@ fn build_ui(application: &adw::Application) {
     let options_popover = gtk::Popover::new();
     options_popover.set_child(Some(&options_box));
     let options_button = gtk::MenuButton::new();
-    options_button.set_icon_name("open-menu-symbolic");
+    options_button.set_icon_name("preferences-system-symbolic");
     options_button.set_tooltip_text(Some("View options"));
     options_button.set_popover(Some(&options_popover));
     header.pack_end(&options_button);
+
+    let file_menu = gio::Menu::new();
+    file_menu.append(Some("New Folder"), Some("win.new-folder"));
+    file_menu.append(Some("Rename…"), Some("win.rename"));
+    file_menu.append(Some("Copy"), Some("win.copy"));
+    file_menu.append(Some("Cut"), Some("win.cut"));
+    file_menu.append(Some("Paste"), Some("win.paste"));
+    file_menu.append(Some("Move to Trash"), Some("win.trash"));
+    file_menu.append(Some("Delete Permanently"), Some("win.delete-permanently"));
+    file_menu.append(Some("Copy Path"), Some("win.copy-path"));
+    let file_menu_button = gtk::MenuButton::new();
+    file_menu_button.set_icon_name("open-menu-symbolic");
+    file_menu_button.set_tooltip_text(Some("File actions"));
+    file_menu_button.set_menu_model(Some(&file_menu));
+    header.pack_end(&file_menu_button);
 
     let location_entry = gtk::Entry::new();
     location_entry.set_placeholder_text(Some("Enter a path or URI"));
@@ -389,9 +411,35 @@ fn build_ui(application: &adw::Application) {
         search_query: RefCell::new(None),
         search_options: RefCell::new(None),
         labels: RefCell::new(Labels::load()),
+        file_clipboard: RefCell::new(None),
         search_rx: RefCell::new(None),
         search_cancel: RefCell::new(None),
     });
+
+    add_state_action(&window, "new-folder", &state, |state| state.new_folder());
+    add_state_action(&window, "rename", &state, |state| state.rename_selected());
+    add_state_action(&window, "copy", &state, |state| {
+        state.copy_selected_to_clipboard()
+    });
+    add_state_action(&window, "cut", &state, |state| {
+        state.cut_selected_to_clipboard()
+    });
+    add_state_action(&window, "paste", &state, |state| state.paste_clipboard());
+    add_state_action(&window, "trash", &state, |state| state.trash_selected());
+    add_state_action(&window, "delete-permanently", &state, |state| {
+        state.delete_selected_permanently()
+    });
+    add_state_action(&window, "copy-path", &state, |state| {
+        state.copy_selected_paths()
+    });
+    application.set_accels_for_action("win.new-folder", &["<Control><Shift>n"]);
+    application.set_accels_for_action("win.rename", &["F2"]);
+    application.set_accels_for_action("win.copy", &["<Control>c"]);
+    application.set_accels_for_action("win.cut", &["<Control>x"]);
+    application.set_accels_for_action("win.paste", &["<Control>v"]);
+    application.set_accels_for_action("win.trash", &["Delete"]);
+    application.set_accels_for_action("win.delete-permanently", &["<Shift>Delete"]);
+    application.set_accels_for_action("win.copy-path", &["<Control><Shift>c"]);
 
     let weak = Rc::downgrade(&state);
     labels_button.connect_clicked(move |_| {
@@ -1097,6 +1145,339 @@ impl AppState {
         dialog.present();
     }
 
+    fn new_folder(self: &Rc<Self>) {
+        let Some(parent) = self
+            .current_file
+            .borrow()
+            .as_ref()
+            .and_then(|file| file.path())
+        else {
+            self.status
+                .set_text("New Folder is available for local folders only");
+            return;
+        };
+        let dialog =
+            adw::MessageDialog::new(Some(&self.window), Some("New Folder"), Some("Folder name"));
+        let name_entry = gtk::Entry::new();
+        name_entry.set_placeholder_text(Some("Folder name"));
+        name_entry.set_activates_default(true);
+        dialog.set_extra_child(Some(&name_entry));
+        dialog.add_response("cancel", "Cancel");
+        dialog.add_response("create", "Create");
+        dialog.set_default_response(Some("create"));
+        dialog.set_close_response("cancel");
+        let weak = Rc::downgrade(self);
+        dialog.connect_response(None, move |dialog: &adw::MessageDialog, response| {
+            if response == "create" {
+                if let Some(state) = weak.upgrade() {
+                    let name = name_entry.text().trim().to_string();
+                    if name.is_empty() || name == "." || name == ".." || name.contains('/') {
+                        state.status.set_text("Enter a valid folder name");
+                    } else {
+                        let path = parent.join(&name);
+                        match std::fs::create_dir(&path) {
+                            Ok(()) => {
+                                state.pending_selection.replace(Some(path));
+                                state.reload_current();
+                                state.status.set_text("Folder created");
+                            }
+                            Err(error) => {
+                                state
+                                    .status
+                                    .set_text(&format!("Could not create folder: {error}"));
+                            }
+                        }
+                    }
+                }
+            }
+            dialog.close();
+        });
+        dialog.present();
+    }
+
+    fn rename_selected(self: &Rc<Self>) {
+        let selected = self.selected_file_entries();
+        if selected.len() != 1 {
+            self.status.set_text("Select one item to rename");
+            return;
+        }
+        let Some(path) = selected[0].file.path() else {
+            self.status
+                .set_text("Rename is available for local items only");
+            return;
+        };
+        let Some(parent) = path.parent().map(|parent| parent.to_path_buf()) else {
+            return;
+        };
+        let current_name = path
+            .file_name()
+            .map(|name| name.to_string_lossy().to_string())
+            .unwrap_or_default();
+        let dialog = adw::MessageDialog::new(Some(&self.window), Some("Rename"), Some("New name"));
+        let name_entry = gtk::Entry::new();
+        name_entry.set_text(&current_name);
+        name_entry.set_activates_default(true);
+        dialog.set_extra_child(Some(&name_entry));
+        dialog.add_response("cancel", "Cancel");
+        dialog.add_response("rename", "Rename");
+        dialog.set_default_response(Some("rename"));
+        dialog.set_close_response("cancel");
+        let weak = Rc::downgrade(self);
+        dialog.connect_response(None, move |dialog: &adw::MessageDialog, response| {
+            if response == "rename" {
+                if let Some(state) = weak.upgrade() {
+                    let name = name_entry.text().trim().to_string();
+                    if name.is_empty() || name == "." || name == ".." || name.contains('/') {
+                        state.status.set_text("Enter a valid file name");
+                    } else {
+                        let destination = parent.join(&name);
+                        if destination == path {
+                            dialog.close();
+                            return;
+                        }
+                        if destination.exists() {
+                            state
+                                .status
+                                .set_text("A file with that name already exists");
+                        } else {
+                            match std::fs::rename(&path, &destination) {
+                                Ok(()) => {
+                                    state.pending_selection.replace(Some(destination));
+                                    state.reload_current();
+                                    state.status.set_text("Renamed");
+                                }
+                                Err(error) => {
+                                    state.status.set_text(&format!("Could not rename: {error}"));
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            dialog.close();
+        });
+        dialog.present();
+    }
+
+    fn selected_local_paths(&self) -> Vec<PathBuf> {
+        self.selected_file_entries()
+            .into_iter()
+            .filter_map(|entry| entry.file.path())
+            .collect()
+    }
+
+    fn copy_selected_to_clipboard(&self) {
+        let paths = self.selected_local_paths();
+        if paths.is_empty() {
+            self.status.set_text("Select local items to copy");
+            return;
+        }
+        let count = paths.len();
+        *self.file_clipboard.borrow_mut() = Some(FileClipboard { paths, cut: false });
+        self.status.set_text(&format!(
+            "Copied {count} item{}",
+            if count == 1 { "" } else { "s" }
+        ));
+    }
+
+    fn cut_selected_to_clipboard(&self) {
+        let paths = self.selected_local_paths();
+        if paths.is_empty() {
+            self.status.set_text("Select local items to cut");
+            return;
+        }
+        let count = paths.len();
+        *self.file_clipboard.borrow_mut() = Some(FileClipboard { paths, cut: true });
+        self.status.set_text(&format!(
+            "Cut {count} item{}",
+            if count == 1 { "" } else { "s" }
+        ));
+    }
+
+    fn paste_clipboard(self: &Rc<Self>) {
+        let Some(destination_directory) = self
+            .current_file
+            .borrow()
+            .as_ref()
+            .and_then(|file| file.path())
+        else {
+            self.status
+                .set_text("Paste is available for local folders only");
+            return;
+        };
+        let Some(clipboard) = self.file_clipboard.borrow().clone() else {
+            self.status.set_text("Nothing to paste");
+            return;
+        };
+        let mut copied = 0usize;
+        let mut moved = 0usize;
+        let mut skipped = 0usize;
+        let mut errors = Vec::new();
+        for source in &clipboard.paths {
+            if !source.exists() {
+                errors.push(format!("{} no longer exists", source.display()));
+                continue;
+            }
+            let Some(name) = source.file_name() else {
+                continue;
+            };
+            if source.is_dir() && destination_directory.starts_with(source) {
+                errors.push(format!("{} is inside itself", source.display()));
+                continue;
+            }
+            if clipboard.cut {
+                if source.parent() == Some(destination_directory.as_path()) {
+                    skipped += 1;
+                    continue;
+                }
+                let destination = destination_directory.join(name);
+                if destination.exists() {
+                    errors.push(format!("{} already exists", destination.display()));
+                    continue;
+                }
+                match move_path(source, &destination) {
+                    Ok(()) => moved += 1,
+                    Err(error) => errors.push(format!("{}: {error}", source.display())),
+                }
+            } else {
+                let destination = copy_destination(&destination_directory, source);
+                match copy_recursive(source, &destination) {
+                    Ok(()) => copied += 1,
+                    Err(error) => errors.push(format!("{}: {error}", source.display())),
+                }
+            }
+        }
+        let mut parts = Vec::new();
+        if copied > 0 {
+            parts.push(format!("copied {copied}"));
+        }
+        if moved > 0 {
+            parts.push(format!("moved {moved}"));
+        }
+        if skipped > 0 {
+            parts.push(format!("skipped {skipped}"));
+        }
+        if parts.is_empty() {
+            parts.push("nothing pasted".to_string());
+        }
+        if !errors.is_empty() {
+            parts.push(errors[0].clone());
+        }
+        self.status.set_text(&parts.join(" · "));
+        if clipboard.cut && moved > 0 {
+            *self.file_clipboard.borrow_mut() = None;
+        }
+        self.reload_current();
+    }
+
+    fn trash_selected(self: &Rc<Self>) {
+        let selected = self.selected_file_entries();
+        if selected.is_empty() {
+            self.status.set_text("Select items to move to Trash");
+            return;
+        }
+        let mut moved = 0usize;
+        let mut errors = Vec::new();
+        for entry in selected {
+            match entry.file.trash(gio::Cancellable::NONE) {
+                Ok(()) => moved += 1,
+                Err(error) => errors.push(format!("{}: {error}", entry.name)),
+            }
+        }
+        if errors.is_empty() {
+            self.status.set_text(&format!(
+                "Moved {moved} item{} to Trash",
+                if moved == 1 { "" } else { "s" }
+            ));
+        } else {
+            self.status.set_text(&format!(
+                "Moved {moved} to Trash; {} failed: {}",
+                errors.len(),
+                errors[0]
+            ));
+        }
+        self.reload_current();
+    }
+
+    fn delete_selected_permanently(self: &Rc<Self>) {
+        let paths = self.selected_local_paths();
+        if paths.is_empty() {
+            self.status
+                .set_text("Select local items to delete permanently");
+            return;
+        }
+        let dialog = adw::MessageDialog::new(
+            Some(&self.window),
+            Some("Delete Permanently"),
+            Some(&format!(
+                "Permanently delete {} item{}? This cannot be undone.",
+                paths.len(),
+                if paths.len() == 1 { "" } else { "s" }
+            )),
+        );
+        dialog.add_response("cancel", "Cancel");
+        dialog.add_response("delete", "Delete Permanently");
+        dialog.set_response_appearance("delete", adw::ResponseAppearance::Destructive);
+        dialog.set_close_response("cancel");
+        let weak = Rc::downgrade(self);
+        dialog.connect_response(None, move |dialog: &adw::MessageDialog, response| {
+            if response == "delete" {
+                if let Some(state) = weak.upgrade() {
+                    let mut deleted = 0usize;
+                    let mut errors = Vec::new();
+                    for path in &paths {
+                        match remove_path(path) {
+                            Ok(()) => deleted += 1,
+                            Err(error) => errors.push(format!("{}: {error}", path.display())),
+                        }
+                    }
+                    if errors.is_empty() {
+                        state.status.set_text(&format!(
+                            "Deleted {deleted} item{}",
+                            if deleted == 1 { "" } else { "s" }
+                        ));
+                    } else {
+                        state.status.set_text(&format!(
+                            "Deleted {deleted}; {} failed: {}",
+                            errors.len(),
+                            errors[0]
+                        ));
+                    }
+                    state.reload_current();
+                }
+            }
+            dialog.close();
+        });
+        dialog.present();
+    }
+
+    fn copy_selected_paths(&self) {
+        let selected = self.selected_file_entries();
+        if selected.is_empty() {
+            self.status.set_text("Select items to copy");
+            return;
+        }
+        let text = selected
+            .iter()
+            .map(|entry| {
+                entry
+                    .file
+                    .path()
+                    .map(|path| path.display().to_string())
+                    .unwrap_or_else(|| entry.file.uri().to_string())
+            })
+            .collect::<Vec<_>>()
+            .join("\n");
+        if let Some(display) = gtk::gdk::Display::default() {
+            display.clipboard().set_text(&text);
+            self.status.set_text(&format!(
+                "Copied {} path{}",
+                selected.len(),
+                if selected.len() == 1 { "" } else { "s" }
+            ));
+        }
+    }
+
     fn open_entry(self: &Rc<Self>, entry: FileEntry) {
         if entry.is_dir {
             self.navigate_to(entry.file, true);
@@ -1230,6 +1611,24 @@ impl AppState {
             }
         }
     }
+}
+
+fn add_state_action<F>(
+    window: &adw::ApplicationWindow,
+    name: &str,
+    state: &Rc<AppState>,
+    handler: F,
+) where
+    F: Fn(&Rc<AppState>) + 'static,
+{
+    let weak = Rc::downgrade(state);
+    let action = gio::SimpleAction::new(name, None);
+    action.connect_activate(move |_, _| {
+        if let Some(state) = weak.upgrade() {
+            handler(&state);
+        }
+    });
+    window.add_action(&action);
 }
 
 fn file_list_factory() -> gtk::SignalListItemFactory {
@@ -1581,6 +1980,67 @@ fn file_for_hit(hit: &SearchHit) -> gio::File {
     }
 }
 
+fn copy_destination(directory: &std::path::Path, source: &std::path::Path) -> PathBuf {
+    let base = directory.join(source.file_name().unwrap_or_default());
+    if !base.exists() {
+        return base;
+    }
+    let stem = source
+        .file_stem()
+        .map(|stem| stem.to_string_lossy().to_string())
+        .unwrap_or_else(|| "item".to_string());
+    let extension = source
+        .extension()
+        .map(|extension| format!(".{}", extension.to_string_lossy()))
+        .unwrap_or_default();
+    for index in 1.. {
+        let suffix = if index == 1 {
+            " (copy)".to_string()
+        } else {
+            format!(" (copy {index})")
+        };
+        let candidate = directory.join(format!("{stem}{suffix}{extension}"));
+        if !candidate.exists() {
+            return candidate;
+        }
+    }
+    unreachable!()
+}
+
+fn copy_recursive(source: &std::path::Path, destination: &std::path::Path) -> std::io::Result<()> {
+    let metadata = std::fs::symlink_metadata(source)?;
+    if metadata.file_type().is_symlink() {
+        let target = std::fs::read_link(source)?;
+        std::os::unix::fs::symlink(target, destination)?;
+    } else if metadata.is_dir() {
+        std::fs::create_dir_all(destination)?;
+        for entry in std::fs::read_dir(source)? {
+            let entry = entry?;
+            copy_recursive(&entry.path(), &destination.join(entry.file_name()))?;
+        }
+    } else {
+        std::fs::copy(source, destination)?;
+    }
+    Ok(())
+}
+
+fn move_path(source: &std::path::Path, destination: &std::path::Path) -> std::io::Result<()> {
+    if std::fs::rename(source, destination).is_ok() {
+        return Ok(());
+    }
+    copy_recursive(source, destination)?;
+    remove_path(source)
+}
+
+fn remove_path(path: &std::path::Path) -> std::io::Result<()> {
+    let metadata = std::fs::symlink_metadata(path)?;
+    if metadata.is_dir() {
+        std::fs::remove_dir_all(path)
+    } else {
+        std::fs::remove_file(path)
+    }
+}
+
 fn is_office_kind(kind: &str) -> bool {
     matches!(
         kind,
@@ -1731,4 +2191,54 @@ fn find_in_path(program: &str) -> Option<PathBuf> {
         }
     }
     None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    fn temp_fixture() -> PathBuf {
+        let nonce = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let path =
+            std::env::temp_dir().join(format!("vela-fileops-test-{}-{nonce}", std::process::id()));
+        std::fs::create_dir_all(&path).unwrap();
+        path
+    }
+
+    #[test]
+    fn copy_destination_avoids_existing_names() {
+        let root = temp_fixture();
+        let source = root.join("notes.txt");
+        std::fs::write(&source, "one").unwrap();
+        let first = copy_destination(&root, &source);
+        assert_eq!(first.file_name().unwrap(), "notes (copy).txt");
+        std::fs::write(&first, "two").unwrap();
+        let second = copy_destination(&root, &source);
+        assert_eq!(second.file_name().unwrap(), "notes (copy 2).txt");
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn copy_recursive_copies_a_directory_tree() {
+        let root = temp_fixture();
+        let source = root.join("source");
+        std::fs::create_dir_all(source.join("nested")).unwrap();
+        std::fs::write(source.join("top.txt"), "top").unwrap();
+        std::fs::write(source.join("nested").join("child.txt"), "child").unwrap();
+        let destination = root.join("destination");
+        copy_recursive(&source, &destination).unwrap();
+        assert_eq!(
+            std::fs::read_to_string(destination.join("top.txt")).unwrap(),
+            "top"
+        );
+        assert_eq!(
+            std::fs::read_to_string(destination.join("nested").join("child.txt")).unwrap(),
+            "child"
+        );
+        std::fs::remove_dir_all(root).unwrap();
+    }
 }

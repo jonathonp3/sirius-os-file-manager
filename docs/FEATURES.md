@@ -34,12 +34,16 @@ foundation.
 ### File actions
 
 - [ ] Open and Open With
-- [ ] Copy, cut, paste, move, rename, new folder
-- [ ] Trash, restore from trash, and permanent delete with confirmation
-- [ ] Permanent-delete toggle/preference (off by default) plus Shift+Delete
-- [ ] Multi-selection, select all, invert selection
+- [x] Copy, cut, paste, move, rename, and new folder (local)
+- [x] Trash and permanent delete with confirmation
+- [ ] Restore from trash
+- [x] Permanent-delete action with confirmation and Shift+Delete
+- [ ] Permanent-delete default preference toggle
+- [x] Multi-selection
+- [ ] Select all and invert selection
 - [ ] Drag and drop between folders, tabs, and split panes
-- [ ] Copy path and Open Terminal Here
+- [x] Copy Path
+- [ ] Open Terminal Here
 - [ ] File properties, permissions, ownership, and metadata
 - [ ] Thumbnails and previews for supported formats
 

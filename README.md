@@ -21,6 +21,8 @@ Early development. The initial 0.1 foundation currently provides:
 - Folder-first sorting option, hidden-file toggle, short timestamps, file type/size details
 - Double-click opens folders in Vela and files in the default application
 - Home, common XDG folders, and Trash sidebar shortcuts
+- Local file actions: New Folder, Rename, Copy, Cut, Paste, Trash, permanent delete, Copy Path
+- Multi-selection with keyboard shortcuts for common file actions
 - Built-in recursive content search with case, whole-word/partial, and regex toggles
 - File-content or file-name search mode with file-type/date filters, preset/custom location scope, and size limit
 - Clickable search results with file name, folder path, file type, and highlighted excerpts
@@ -34,8 +36,8 @@ Early development. The initial 0.1 foundation currently provides:
 - Optional Vela-managed SQLite FTS5 index for whole-word content searches
 - Text/Markdown/HTML plus PDF, ODT, DOCX, XLSX, and legacy DOC extraction
 
-Tabs, icon view, file operations, device mounts, and full network operations
-are still planned.
+Tabs, icon view, operation queue/conflict prompts, device mounts, and full
+network operations are still planned.
 
 ## Product goals
 
