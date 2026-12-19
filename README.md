@@ -21,7 +21,8 @@ Early development. The initial 0.1 foundation currently provides:
 - Tabs with per-tab navigate history, tab strip, New Tab (Ctrl+T), and Close Tab (Ctrl+W)
 - Detailed list and icon views sharing the same file model and multi-selection
 - AppImage packaging and GitHub latest-release workflow for Gearlever
-- Nautilus-style right-click file menu: Open, Cut, Copy, Move to, Copy to, Rename, Compress ZIP/XZ, Email, Trash, Delete Permanently, and Properties
+- Nautilus-style right-click file menu: Open, Cut, Copy, Move to, Copy to, Rename, Compress ZIP, Email, Trash, Delete Permanently, and Properties
+- Ctrl+Z undo for local copy, move, rename, new-folder, and compress operations
 - Settings window for persisted hidden-file, folder-first, icon-view, and search-index defaults
 - About window with version, developer, website, and license information
 - Optional custom CSS theme file picker in Settings
@@ -35,6 +36,7 @@ Early development. The initial 0.1 foundation currently provides:
 - Local file actions: New Folder, Rename, Copy, Cut, Paste, Trash, permanent delete, Copy Path
 - Multi-selection with keyboard shortcuts for common file actions
 - Queued copy/move operations with progress, cancellation, and skip/replace/keep-both conflict handling
+- Background ZIP compression with a live status dialog
 - Built-in recursive content search with case, whole-word/partial, and regex toggles
 - File-content or file-name search mode with file-type/date filters, preset/custom location scope, and size limit
 - Clickable search results with file name, folder path, file type, and highlighted excerpts
@@ -184,7 +186,6 @@ poppler-utils           # optional, PDF content extraction
 antiword                # optional, legacy DOC extraction
 unzip                   # optional, ODT/DOCX/XLSX extraction
 zip                     # optional, context-menu ZIP compression
-xz                      # optional, context-menu XZ compression
 xdg-utils               # optional, context-menu email composer
 ```
 

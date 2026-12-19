@@ -50,6 +50,7 @@ foundation.
 - [x] Multi-selection
 - [ ] Select all and invert selection
 - [x] Right-click context menu for file/folder actions
+- [x] Ctrl+Z undo for local copy, move, rename, new folder, and compression
 - [ ] Drag and drop between folders, tabs, and split panes
 - [x] Copy Path
 - [ ] Open Terminal Here

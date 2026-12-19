@@ -98,6 +98,7 @@ enum OperationEvent {
         skipped: usize,
         errors: Vec<String>,
         cancelled: bool,
+        undo: Option<UndoEntry>,
     },
 }
 
@@ -109,10 +110,13 @@ struct BrowserTab {
     history_index: usize,
 }
 
-#[derive(Clone, Copy)]
-enum ArchiveKind {
-    Zip,
-    TarXz,
+#[derive(Clone, Debug)]
+enum UndoEntry {
+    Copy { paths: Vec<PathBuf> },
+    Move { pairs: Vec<(PathBuf, PathBuf)> },
+    Rename { from: PathBuf, to: PathBuf },
+    NewFolder { path: PathBuf },
+    Compress { path: PathBuf },
 }
 
 struct AppState {
@@ -172,6 +176,7 @@ struct AppState {
     sidebar: gtk::ListBox,
     connections: RefCell<ConnectionStore>,
     settings: RefCell<Settings>,
+    undo_stack: RefCell<Vec<UndoEntry>>,
     theme_provider: gtk::CssProvider,
     hidden_toggle: gtk::CheckButton,
     folders_toggle: gtk::CheckButton,
@@ -258,6 +263,7 @@ fn build_ui(application: &adw::Application) {
     header.pack_end(&options_button);
 
     let file_menu = gio::Menu::new();
+    file_menu.append(Some("Undo"), Some("win.undo"));
     file_menu.append(Some("New Tab"), Some("win.new-tab"));
     file_menu.append(Some("Close Tab"), Some("win.close-tab"));
     file_menu.append(Some("New Folder"), Some("win.new-folder"));
@@ -583,6 +589,7 @@ fn build_ui(application: &adw::Application) {
         sidebar: sidebar.clone(),
         connections: RefCell::new(connections),
         settings: RefCell::new(settings),
+        undo_stack: RefCell::new(Vec::new()),
         theme_provider: theme_provider.clone(),
         hidden_toggle: hidden_toggle.clone(),
         folders_toggle: folders_toggle.clone(),
@@ -623,16 +630,15 @@ fn build_ui(application: &adw::Application) {
     add_state_action(&window, "copy-to", &state, |state| {
         state.choose_transfer_destination(false)
     });
+    add_state_action(&window, "undo", &state, |state| state.undo_last());
     add_state_action(&window, "compress-zip", &state, |state| {
-        state.compress_selected(ArchiveKind::Zip)
-    });
-    add_state_action(&window, "compress-xz", &state, |state| {
-        state.compress_selected(ArchiveKind::TarXz)
+        state.compress_selected()
     });
     add_state_action(&window, "email", &state, |state| state.email_selected());
     add_state_action(&window, "properties", &state, |state| {
         state.show_selected_properties()
     });
+    application.set_accels_for_action("win.undo", &["<Control>z"]);
     application.set_accels_for_action("win.new-tab", &["<Control>t"]);
     application.set_accels_for_action("win.close-tab", &["<Control>w"]);
     application.set_accels_for_action("win.new-folder", &["<Control><Shift>n"]);
@@ -1226,6 +1232,99 @@ impl AppState {
                 self.navigate_to(parent, true);
             }
         }
+    }
+
+    fn push_undo(&self, entry: UndoEntry) {
+        let mut stack = self.undo_stack.borrow_mut();
+        if stack.len() >= 20 {
+            stack.remove(0);
+        }
+        stack.push(entry);
+    }
+
+    fn undo_last(self: &Rc<Self>) {
+        let Some(entry) = self.undo_stack.borrow_mut().pop() else {
+            self.status.set_text("Nothing to undo");
+            return;
+        };
+        let label = match entry {
+            UndoEntry::Copy { paths } => {
+                let mut errors = Vec::new();
+                for path in &paths {
+                    if path.exists() {
+                        if let Err(error) = remove_path(path) {
+                            errors.push(format!("{}: {error}", path.display()));
+                        }
+                    }
+                }
+                if errors.is_empty() {
+                    "Undid copy".to_string()
+                } else {
+                    format!(
+                        "Undo completed with {} problem(s): {}",
+                        errors.len(),
+                        errors[0]
+                    )
+                }
+            }
+            UndoEntry::Move { pairs } => {
+                let mut errors = Vec::new();
+                for (original, current) in pairs.iter().rev() {
+                    if !current.exists() {
+                        errors.push(format!("{} is missing", current.display()));
+                        continue;
+                    }
+                    if original.exists() {
+                        errors.push(format!("{} already exists", original.display()));
+                        continue;
+                    }
+                    if let Some(parent) = original.parent() {
+                        let _ = std::fs::create_dir_all(parent);
+                    }
+                    if std::fs::rename(current, original).is_err() {
+                        if let Err(error) =
+                            copy_recursive(current, original).and_then(|_| remove_path(current))
+                        {
+                            errors.push(format!("{}: {error}", current.display()));
+                        }
+                    }
+                }
+                if errors.is_empty() {
+                    "Undid move".to_string()
+                } else {
+                    format!(
+                        "Undo completed with {} problem(s): {}",
+                        errors.len(),
+                        errors[0]
+                    )
+                }
+            }
+            UndoEntry::Rename { from, to } => {
+                if !to.exists() {
+                    "Rename target no longer exists".to_string()
+                } else if from.exists() {
+                    "Original name already exists".to_string()
+                } else {
+                    match std::fs::rename(&to, &from) {
+                        Ok(()) => {
+                            self.pending_selection.replace(Some(from));
+                            "Undid rename".to_string()
+                        }
+                        Err(error) => format!("Could not undo rename: {error}"),
+                    }
+                }
+            }
+            UndoEntry::NewFolder { path } => match std::fs::remove_dir(&path) {
+                Ok(()) => "Removed created folder".to_string(),
+                Err(error) => format!("Could not undo new folder: {error}"),
+            },
+            UndoEntry::Compress { path } => match remove_path(&path) {
+                Ok(()) => "Removed created archive".to_string(),
+                Err(error) => format!("Could not undo archive: {error}"),
+            },
+        };
+        self.status.set_text(&label);
+        self.reload_current();
     }
 
     fn save_settings(&self) {
@@ -1922,6 +2021,7 @@ impl AppState {
                         let path = parent.join(&name);
                         match std::fs::create_dir(&path) {
                             Ok(()) => {
+                                state.push_undo(UndoEntry::NewFolder { path: path.clone() });
                                 state.pending_selection.replace(Some(path));
                                 state.reload_current();
                                 state.status.set_text("Folder created");
@@ -1987,6 +2087,10 @@ impl AppState {
                         } else {
                             match std::fs::rename(&path, &destination) {
                                 Ok(()) => {
+                                    state.push_undo(UndoEntry::Rename {
+                                        from: path.clone(),
+                                        to: destination.clone(),
+                                    });
                                     state.pending_selection.replace(Some(destination));
                                     state.reload_current();
                                     state.status.set_text("Renamed");
@@ -2108,13 +2212,7 @@ impl AppState {
             "Compress to ZIP",
             weak.clone(),
             &popover,
-            |state| state.compress_selected(ArchiveKind::Zip),
-        ));
-        menu.append(&context_menu_button(
-            "Compress to XZ",
-            weak.clone(),
-            &popover,
-            |state| state.compress_selected(ArchiveKind::TarXz),
+            |state| state.compress_selected(),
         ));
         menu.append(&context_menu_button(
             "Email",
@@ -2171,7 +2269,7 @@ impl AppState {
         });
     }
 
-    fn compress_selected(self: &Rc<Self>, kind: ArchiveKind) {
+    fn compress_selected(self: &Rc<Self>) {
         let entries = self.selected_file_entries();
         if entries.is_empty() {
             self.status.set_text("Select items to compress");
@@ -2212,51 +2310,92 @@ impl AppState {
         } else {
             "Archive".to_string()
         };
-        let (extension, command_name) = match kind {
-            ArchiveKind::Zip => (".zip", "zip"),
-            ArchiveKind::TarXz => (".tar.xz", "tar"),
-        };
-        let archive = unique_archive_path(&folder, &base, extension);
-        self.status.set_text("Compressing…");
-        let result = match kind {
-            ArchiveKind::Zip => std::process::Command::new("zip")
+        let archive = unique_archive_path(&folder, &base, ".zip");
+        let archive_name = archive
+            .file_name()
+            .map(|name| name.to_string_lossy().to_string())
+            .unwrap_or_else(|| "archive.zip".to_string());
+
+        let dialog = adw::MessageDialog::new(
+            Some(&self.window),
+            Some("Compressing"),
+            Some(&format!("Creating {archive_name}…")),
+        );
+        dialog.set_modal(true);
+        let spinner = gtk::Spinner::new();
+        spinner.start();
+        dialog.set_extra_child(Some(&spinner));
+        dialog.add_response("close", "Close");
+        dialog.set_response_enabled("close", false);
+        dialog.set_close_response("close");
+        dialog.present();
+
+        let (sender, receiver) = mpsc::channel();
+        let archive_for_thread = archive.clone();
+        let folder_for_thread = folder.clone();
+        let names_for_thread = names.clone();
+        std::thread::spawn(move || {
+            let result = std::process::Command::new("zip")
                 .arg("-r")
-                .arg(&archive)
+                .arg(&archive_for_thread)
                 .arg("--")
-                .args(&names)
-                .current_dir(&folder)
-                .output(),
-            ArchiveKind::TarXz => std::process::Command::new("tar")
-                .arg("-cJf")
-                .arg(&archive)
-                .arg("--")
-                .args(&names)
-                .current_dir(&folder)
-                .output(),
-        };
-        match result {
-            Ok(output) if output.status.success() => {
-                self.status.set_text(&format!(
-                    "Created {}",
-                    archive
-                        .file_name()
-                        .map(|name| name.to_string_lossy().to_string())
-                        .unwrap_or_else(|| "archive".to_string())
-                ));
-                self.reload_current();
-            }
-            Ok(output) => {
-                let error = String::from_utf8_lossy(&output.stderr);
-                self.status.set_text(&format!(
-                    "Could not create archive: {}",
-                    error.trim().lines().next().unwrap_or(command_name)
-                ));
-            }
-            Err(error) => {
-                self.status
-                    .set_text(&format!("Could not create archive: {error}"));
-            }
-        }
+                .args(&names_for_thread)
+                .current_dir(&folder_for_thread)
+                .output();
+            let _ = sender.send(result);
+        });
+
+        let weak = Rc::downgrade(self);
+        let dialog_for_timer = dialog.clone();
+        let spinner_for_timer = spinner.clone();
+        let archive_for_undo = archive.clone();
+        let archive_name_for_timer = archive_name.clone();
+        glib::timeout_add_local(
+            std::time::Duration::from_millis(100),
+            move || match receiver.try_recv() {
+                Ok(Ok(output)) => {
+                    spinner_for_timer.stop();
+                    dialog_for_timer.set_response_enabled("close", true);
+                    if output.status.success() {
+                        dialog_for_timer.set_heading(Some("Compression Complete"));
+                        dialog_for_timer.set_body(&format!("Created {archive_name_for_timer}"));
+                        if let Some(state) = weak.upgrade() {
+                            state.push_undo(UndoEntry::Compress {
+                                path: archive_for_undo.clone(),
+                            });
+                            state
+                                .status
+                                .set_text(&format!("Created {archive_name_for_timer}"));
+                            state.reload_current();
+                        }
+                    } else {
+                        let _ = remove_path(&archive_for_undo);
+                        let error = String::from_utf8_lossy(&output.stderr);
+                        dialog_for_timer.set_heading(Some("Compression Failed"));
+                        dialog_for_timer.set_body(&format!(
+                            "Could not create archive: {}",
+                            error.trim().lines().next().unwrap_or("zip failed")
+                        ));
+                    }
+                    ControlFlow::Break
+                }
+                Ok(Err(error)) => {
+                    spinner_for_timer.stop();
+                    dialog_for_timer.set_response_enabled("close", true);
+                    dialog_for_timer.set_heading(Some("Compression Failed"));
+                    dialog_for_timer.set_body(&format!("Could not start compression: {error}"));
+                    ControlFlow::Break
+                }
+                Err(mpsc::TryRecvError::Empty) => ControlFlow::Continue,
+                Err(mpsc::TryRecvError::Disconnected) => {
+                    spinner_for_timer.stop();
+                    dialog_for_timer.set_response_enabled("close", true);
+                    dialog_for_timer.set_heading(Some("Compression Failed"));
+                    dialog_for_timer.set_body("Compression process ended unexpectedly");
+                    ControlFlow::Break
+                }
+            },
+        );
     }
 
     fn email_selected(&self) {
@@ -2490,6 +2629,7 @@ impl AppState {
                 skipped,
                 errors,
                 cancelled,
+                undo,
             } => {
                 self.operation_rx.borrow_mut().take();
                 self.operation_cancel.borrow_mut().take();
@@ -2513,6 +2653,9 @@ impl AppState {
                 }
                 if parts.is_empty() {
                     parts.push("operation complete".to_string());
+                }
+                if let Some(undo) = undo {
+                    self.push_undo(undo);
                 }
                 self.status.set_text(&parts.join(" · "));
                 let next = self.operation_queue.borrow_mut().pop_front();
@@ -3392,7 +3535,6 @@ fn copy_destination(directory: &std::path::Path, source: &std::path::Path) -> Pa
     unreachable!()
 }
 
-#[cfg(test)]
 fn copy_recursive(source: &std::path::Path, destination: &std::path::Path) -> std::io::Result<()> {
     let metadata = std::fs::symlink_metadata(source)?;
     if metadata.file_type().is_symlink() {
@@ -3825,6 +3967,7 @@ fn run_remote_operation(
         skipped,
         errors,
         cancelled,
+        undo: None,
     });
 }
 
@@ -3848,6 +3991,9 @@ fn run_operation(
     let mut skipped = 0usize;
     let mut errors = Vec::new();
     let mut cancelled = false;
+    let mut undo_paths: Vec<PathBuf> = Vec::new();
+    let mut undo_moves: Vec<(PathBuf, PathBuf)> = Vec::new();
+    let mut overwrote = false;
 
     for source in &request.sources {
         if cancel.load(Ordering::Relaxed) {
@@ -3877,6 +4023,7 @@ fn run_operation(
             } else {
                 match request.policy {
                     ConflictPolicy::Replace => {
+                        overwrote = true;
                         if let Err(error) = remove_path(&destination) {
                             errors.push(format!("{}: {error}", destination.display()));
                             continue;
@@ -3902,8 +4049,10 @@ fn run_operation(
             Ok(()) => {
                 if request.cut {
                     moved += 1;
+                    undo_moves.push((source.clone(), destination.clone()));
                 } else {
                     copied += 1;
+                    undo_paths.push(destination.clone());
                 }
             }
             Err(error) => {
@@ -3916,12 +4065,22 @@ fn run_operation(
         }
     }
 
+    let undo = if overwrote {
+        None
+    } else if !undo_moves.is_empty() {
+        Some(UndoEntry::Move { pairs: undo_moves })
+    } else if !undo_paths.is_empty() {
+        Some(UndoEntry::Copy { paths: undo_paths })
+    } else {
+        None
+    };
     let _ = sender.send(OperationEvent::Finished {
         copied,
         moved,
         skipped,
         errors,
         cancelled,
+        undo,
     });
 }
 
