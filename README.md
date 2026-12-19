@@ -34,6 +34,7 @@ Early development. The initial 0.1 foundation currently provides:
 - About window with version, developer, website, and license information
 - Optional custom CSS theme file picker in Settings
 - Folder-first sorting option, hidden-file toggle with Ctrl+H, short timestamps, file type/size details
+- Delete moves selected files to Trash; Shift+Delete permanently deletes
 - Remembers window size across launches
 - Double-click opens folders in Vela and files in the default application
 - Home, common XDG folders, Other Locations, Network, and Trash sidebar shortcuts

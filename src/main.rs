@@ -1041,6 +1041,26 @@ fn build_ui(application: &adw::Application) {
     key_controller.set_propagation_phase(gtk::PropagationPhase::Capture);
     let weak = Rc::downgrade(&state);
     key_controller.connect_key_pressed(move |_, key, _, modifiers| {
+        if !modifiers.contains(gtk::gdk::ModifierType::CONTROL_MASK)
+            && (key == gtk::gdk::Key::Delete || key == gtk::gdk::Key::KP_Delete)
+        {
+            if let Some(state) = weak.upgrade() {
+                let text_focused =
+                    gtk::prelude::GtkWindowExt::focus(&state.window).is_some_and(|focus| {
+                        focus.is::<gtk::Entry>()
+                            || focus.is::<gtk::SearchEntry>()
+                            || focus.is::<gtk::Text>()
+                    });
+                if !text_focused {
+                    if modifiers.contains(gtk::gdk::ModifierType::SHIFT_MASK) {
+                        state.delete_selected_permanently();
+                    } else {
+                        state.trash_selected();
+                    }
+                    return glib::Propagation::Stop;
+                }
+            }
+        }
         if !modifiers.contains(gtk::gdk::ModifierType::CONTROL_MASK) {
             return glib::Propagation::Proceed;
         }
