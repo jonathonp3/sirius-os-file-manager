@@ -17,6 +17,9 @@ The search implementation currently provides:
 - Case-sensitive, whole-word/partial, and regular-expression toggles
 - File-type, modified-date, and maximum-file-size filters
 - Label filter backed by Vela's local label store
+- Optional Vela-managed SQLite FTS5 index for whole-word, case-insensitive
+  content searches; it updates changed files and falls back for unsupported
+  modes
 - Text, Markdown, HTML, PDF, ODT, DOCX, XLSX, and legacy DOC extraction
 - Streamed result rows with file name, folder path, file type, and highlighted
   match excerpt
@@ -24,12 +27,14 @@ The search implementation currently provides:
 - Open Containing Folder (selects the file) and explicit Cancel controls
 - Open in Sagitta for text-compatible results, passing file, line, query, and
   case/regex options to Sagitta 0.1.7+
+- Open PDF results in GNOME Papers at the matching page
+- Labels shown in file rows and search results
 - Background worker with progress, cancellation, size limits, binary skipping,
   hidden-file handling, and byte-safe highlighting
 - Search helper failures are reported as status warnings
 
-Not yet implemented: tag management beyond the basic local labels, jump-to-match
-in non-Sagitta viewers, and the optional search index.
+Not yet implemented: tag management beyond the basic local labels and
+jump-to-match in office viewers and other non-Sagitta formats.
 
 ## DocSearchPro as a reference
 

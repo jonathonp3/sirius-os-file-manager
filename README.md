@@ -28,10 +28,12 @@ Early development. The initial 0.1 foundation currently provides:
 - Basic local file labels (Labels… in the options menu) and label-filtered search
 - Open in Sagitta for text results, jumping to the matching line and search term
   (Sagitta 0.1.7 or newer)
+- Open PDF results in GNOME Papers at the matching page
+- Optional Vela-managed SQLite FTS5 index for whole-word content searches
 - Text/Markdown/HTML plus PDF, ODT, DOCX, XLSX, and legacy DOC extraction
 
-Tabs, icon view, file operations, labels, device mounts, and full network
-operations are still planned.
+Tabs, icon view, file operations, richer label management, device mounts, and
+full network operations are still planned.
 
 ## Product goals
 

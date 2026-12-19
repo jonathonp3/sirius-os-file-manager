@@ -61,6 +61,7 @@ foundation.
 - [x] Configurable maximum file size for content search
 - [x] Search scope selector: current folder, Home, Desktop, Documents, Downloads
 - [x] Custom search-folder picker
+- [x] Optional Vela-managed local SQLite FTS5 content index
 
 ### Devices and mounts
 
@@ -127,13 +128,15 @@ requirements.
 - [x] Open results in the default application
 - [x] Open Containing Folder from a selected result and select the matching file
 - [x] Jump to the match in Sagitta for text-compatible results
+- [x] Open PDF results at the matching page in GNOME Papers
 - [x] Built-in search engine; no shelling out to `find`/`grep` per query
 - [x] Basic user-defined labels from the selected file and label search filtering
+- [x] Labels shown in file rows and search results
 - [x] Filter by file type and modified date
 - [x] Scope selector for current folder, common XDG locations, and a custom folder
 - [x] Label filter
 - [x] Search progress and cancellation
-- [ ] Local-only indexing by default; remote content search explicitly opt-in
+- [ ] Remote content search explicitly opt-in
 
 Design note: prefer the host's local search index when it is available. A
 self-contained fallback can use SQLite FTS5 with format-specific text extraction,

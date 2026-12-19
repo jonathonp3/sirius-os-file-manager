@@ -5,8 +5,11 @@ use std::process::Command;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::Sender;
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use regex::{Regex, RegexBuilder};
+
+use crate::index::SearchIndex;
 use walkdir::WalkDir;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -38,6 +41,7 @@ pub struct SearchOptions {
     pub modified_within_secs: Option<u64>,
     pub required_label: Option<String>,
     pub file_labels: BTreeMap<PathBuf, Vec<String>>,
+    pub use_index: bool,
 }
 
 impl Default for SearchOptions {
@@ -53,6 +57,7 @@ impl Default for SearchOptions {
             modified_within_secs: None,
             required_label: None,
             file_labels: BTreeMap::new(),
+            use_index: false,
         }
     }
 }
@@ -66,6 +71,8 @@ pub struct SearchHit {
     pub excerpt: String,
     pub excerpt_markup: String,
     pub line: Option<usize>,
+    pub page: Option<usize>,
+    pub labels: Vec<String>,
 }
 
 #[derive(Debug)]
@@ -95,7 +102,29 @@ pub fn spawn_search(
         .case_insensitive(!options.case_sensitive)
         .build()
         .map_err(|error| format!("Invalid search expression: {error}"))?;
-    std::thread::spawn(move || run_search(&root, &regex, options, cancel, sender));
+    let index_mode = options.use_index
+        && options.whole_word
+        && !options.case_sensitive
+        && !options.regex
+        && !options.filenames_only
+        && !options.include_hidden;
+    let index_query = query.clone();
+    std::thread::spawn(move || {
+        if index_mode
+            && run_indexed_search(
+                &root,
+                &regex,
+                &index_query,
+                &options,
+                cancel.clone(),
+                sender.clone(),
+            )
+            .is_ok()
+        {
+            return;
+        }
+        run_search(&root, &regex, options, cancel, sender);
+    });
     Ok(())
 }
 
@@ -185,6 +214,7 @@ fn run_search(
             .map(|parent| parent.display().to_string())
             .unwrap_or_default();
         let kind = kind_for_path(path);
+        let labels = options.file_labels.get(path).cloned().unwrap_or_default();
         if options.filenames_only {
             if regex.is_match(&name) {
                 hits += 1;
@@ -196,6 +226,8 @@ fn run_search(
                     excerpt: name.clone(),
                     excerpt_markup: markup_for_matches(&name, regex),
                     line: None,
+                    page: None,
+                    labels: labels.clone(),
                 }));
             }
             continue;
@@ -205,7 +237,7 @@ fn run_search(
         }
         match extract_text(path) {
             Ok(Some(text)) => {
-                if let Some((excerpt, excerpt_markup, line)) = find_match(&text, regex) {
+                if let Some((excerpt, excerpt_markup, line, page)) = find_match(&text, regex) {
                     hits += 1;
                     let _ = sender.send(SearchEvent::Hit(SearchHit {
                         path: path.to_path_buf(),
@@ -215,6 +247,8 @@ fn run_search(
                         excerpt,
                         excerpt_markup,
                         line: Some(line),
+                        page: Some(page),
+                        labels: labels.clone(),
                     }));
                 }
             }
@@ -231,6 +265,102 @@ fn run_search(
         cancelled: false,
         warnings: warnings.into_iter().collect(),
     });
+}
+
+fn run_indexed_search(
+    root: &Path,
+    regex: &Regex,
+    query: &str,
+    options: &SearchOptions,
+    cancel: Arc<AtomicBool>,
+    sender: Sender<SearchEvent>,
+) -> Result<(), String> {
+    let mut index = SearchIndex::open()?;
+    let mut index_progress = |scanned: usize| {
+        let _ = sender.send(SearchEvent::Progress { scanned, hits: 0 });
+    };
+    index.update(root, options.max_file_size, &cancel, &mut index_progress)?;
+    if cancel.load(Ordering::Relaxed) {
+        let _ = sender.send(SearchEvent::Finished {
+            scanned: 0,
+            hits: 0,
+            cancelled: true,
+            warnings: Vec::new(),
+        });
+        return Ok(());
+    }
+    let documents = index.search(query)?;
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|duration| duration.as_secs())
+        .unwrap_or(0);
+    let mut scanned = 0usize;
+    let mut hits = 0usize;
+    for document in documents {
+        if cancel.load(Ordering::Relaxed) {
+            let _ = sender.send(SearchEvent::Finished {
+                scanned,
+                hits,
+                cancelled: true,
+                warnings: Vec::new(),
+            });
+            return Ok(());
+        }
+        scanned += 1;
+        if !document.path.starts_with(root) {
+            continue;
+        }
+        if let Some(required) = options.required_label.as_deref() {
+            let labelled = options
+                .file_labels
+                .get(&document.path)
+                .is_some_and(|labels| {
+                    labels
+                        .iter()
+                        .any(|label| label.eq_ignore_ascii_case(required))
+                });
+            if !labelled {
+                continue;
+            }
+        }
+        if !matches_type_filter(&document.path, options.file_type) {
+            continue;
+        }
+        if document.size > options.max_file_size {
+            continue;
+        }
+        if let Some(limit) = options.modified_within_secs {
+            if now.saturating_sub(document.modified) > limit {
+                continue;
+            }
+        }
+        if let Some((excerpt, excerpt_markup, line, page)) = find_match(&document.content, regex) {
+            hits += 1;
+            let labels = options
+                .file_labels
+                .get(&document.path)
+                .cloned()
+                .unwrap_or_default();
+            let _ = sender.send(SearchEvent::Hit(SearchHit {
+                path: document.path,
+                name: document.name,
+                parent: document.parent,
+                kind: document.kind,
+                excerpt,
+                excerpt_markup,
+                line: Some(line),
+                page: Some(page),
+                labels,
+            }));
+        }
+    }
+    let _ = sender.send(SearchEvent::Finished {
+        scanned,
+        hits,
+        cancelled: false,
+        warnings: Vec::new(),
+    });
+    Ok(())
 }
 
 fn is_hidden(path: &Path) -> bool {
@@ -305,7 +435,7 @@ fn matches_type_filter(path: &Path, filter: FileTypeFilter) -> bool {
     }
 }
 
-fn kind_for_path(path: &Path) -> String {
+pub(crate) fn kind_for_path(path: &Path) -> String {
     let extension = extension(path);
     match extension.as_str() {
         "pdf" => "PDF document",
@@ -333,7 +463,7 @@ fn kind_for_path(path: &Path) -> String {
     .to_string()
 }
 
-fn extract_text(path: &Path) -> Result<Option<String>, String> {
+pub(crate) fn extract_text(path: &Path) -> Result<Option<String>, String> {
     let extension = path
         .extension()
         .and_then(|extension| extension.to_str())
@@ -456,7 +586,8 @@ fn strip_markup_text(input: &str) -> String {
         .replace("&nbsp;", " ")
 }
 
-fn find_match(text: &str, regex: &Regex) -> Option<(String, String, usize)> {
+fn find_match(text: &str, regex: &Regex) -> Option<(String, String, usize, usize)> {
+    let mut line_offset = 0usize;
     for (index, line) in text.lines().enumerate() {
         if let Some(matched) = regex.find(line) {
             let mut start = matched.start().saturating_sub(80);
@@ -469,14 +600,20 @@ fn find_match(text: &str, regex: &Regex) -> Option<(String, String, usize)> {
             }
             let snippet = line[start..end].trim();
             if snippet.is_empty() {
+                line_offset += line.len() + 1;
                 continue;
             }
+            let page = 1 + text[..line_offset + matched.start()]
+                .matches('\x0c')
+                .count();
             return Some((
                 snippet.to_string(),
                 markup_for_matches(snippet, regex),
                 index + 1,
+                page,
             ));
         }
+        line_offset += line.len() + 1;
     }
     None
 }
@@ -714,5 +851,14 @@ mod tests {
         assert_eq!(hits.len(), 1);
         assert_eq!(hits[0].path, labelled);
         fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn finds_pdf_page_from_form_feed() {
+        let text = "page one\n\x0cpage two needle\n";
+        let regex = RegexBuilder::new("needle").build().unwrap();
+        let (_, _, line, page) = find_match(text, &regex).unwrap();
+        assert_eq!(line, 2);
+        assert_eq!(page, 2);
     }
 }

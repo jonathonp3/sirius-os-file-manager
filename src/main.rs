@@ -22,6 +22,7 @@ use search::{FileTypeFilter, SearchEvent, SearchHit, SearchOptions};
 
 mod labels;
 use labels::{Labels, parse_label_text};
+mod index;
 
 thread_local! {
     static CURRENT_APP: RefCell<Option<Rc<AppState>>> = const { RefCell::new(None) };
@@ -68,6 +69,7 @@ struct AppState {
     search_selection: gtk::SingleSelection,
     search_open_folder_button: gtk::Button,
     search_open_sagitta_button: gtk::Button,
+    search_open_pdf_button: gtk::Button,
     search_cancel_button: gtk::Button,
     search_mode: gtk::DropDown,
     search_type: gtk::DropDown,
@@ -76,6 +78,7 @@ struct AppState {
     search_scope: gtk::DropDown,
     search_custom_root: RefCell<Option<PathBuf>>,
     search_label: gtk::Entry,
+    search_use_index: gtk::CheckButton,
     search_query: RefCell<Option<String>>,
     search_options: RefCell<Option<SearchOptions>>,
     labels: RefCell<Labels>,
@@ -231,6 +234,10 @@ fn build_ui(application: &adw::Application) {
         "Open the selected text result in Sagitta at the matching line",
     ));
     search_open_sagitta_button.set_sensitive(false);
+    let search_open_pdf_button = gtk::Button::with_label("Open PDF at Match");
+    search_open_pdf_button
+        .set_tooltip_text(Some("Open the selected PDF result at the matching page"));
+    search_open_pdf_button.set_sensitive(false);
     let search_cancel_button = gtk::Button::with_label("Cancel");
     search_cancel_button.set_sensitive(false);
     let search_scope = gtk::DropDown::from_strings(&[
@@ -270,6 +277,10 @@ fn build_ui(application: &adw::Application) {
     search_label.set_placeholder_text(Some("Label"));
     search_label.set_width_chars(10);
     search_label.set_tooltip_text(Some("Only include files with this label"));
+    let search_use_index = gtk::CheckButton::with_label("Use index");
+    search_use_index.set_tooltip_text(Some(
+        "Use Vela's local index for whole-word, case-insensitive content searches",
+    ));
     let search_filters = gtk::Box::new(gtk::Orientation::Horizontal, 6);
     search_filters.set_margin_top(6);
     search_filters.set_margin_start(8);
@@ -284,7 +295,9 @@ fn build_ui(application: &adw::Application) {
     search_actions.set_margin_bottom(6);
     search_actions.set_margin_start(8);
     search_actions.set_margin_end(8);
+    search_actions.append(&search_use_index);
     search_actions.append(&search_open_sagitta_button);
+    search_actions.append(&search_open_pdf_button);
     search_actions.append(&search_open_folder_button);
     search_actions.append(&search_cancel_button);
     let search_page = gtk::Box::new(gtk::Orientation::Vertical, 0);
@@ -350,6 +363,7 @@ fn build_ui(application: &adw::Application) {
         search_selection,
         search_open_folder_button,
         search_open_sagitta_button,
+        search_open_pdf_button,
         search_cancel_button,
         search_mode,
         search_type,
@@ -358,6 +372,7 @@ fn build_ui(application: &adw::Application) {
         search_scope,
         search_custom_root: RefCell::new(None),
         search_label: search_label.clone(),
+        search_use_index,
         search_query: RefCell::new(None),
         search_options: RefCell::new(None),
         labels: RefCell::new(Labels::load()),
@@ -488,19 +503,24 @@ fn build_ui(application: &adw::Application) {
     });
     let open_button = state.search_open_folder_button.clone();
     let open_sagitta_button = state.search_open_sagitta_button.clone();
+    let open_pdf_button = state.search_open_pdf_button.clone();
     state
         .search_selection
         .connect_selected_item_notify(move |selection| {
             let selected = selection.selected_item();
             open_button.set_sensitive(selected.is_some());
-            let can_jump = selected
+            let (can_jump, is_pdf) = selected
                 .and_then(|item| item.downcast::<BoxedAnyObject>().ok())
                 .map(|hit| {
                     let hit = hit.borrow::<SearchHit>();
-                    hit.line.is_some() && is_sagitta_kind(&hit.kind)
+                    (
+                        hit.line.is_some() && is_sagitta_kind(&hit.kind),
+                        hit.kind == "PDF document" && hit.page.is_some(),
+                    )
                 })
-                .unwrap_or(false);
+                .unwrap_or((false, false));
             open_sagitta_button.set_sensitive(can_jump);
+            open_pdf_button.set_sensitive(is_pdf);
         });
     let weak = Rc::downgrade(&state);
     let selection_for_open = state.search_selection.clone();
@@ -537,6 +557,21 @@ fn build_ui(application: &adw::Application) {
                     if let Some(hit) = item.downcast::<BoxedAnyObject>().ok() {
                         let hit = hit.borrow::<SearchHit>().clone();
                         state.open_in_sagitta(&hit);
+                    }
+                }
+            }
+        });
+    let weak = Rc::downgrade(&state);
+    let selection_for_pdf = state.search_selection.clone();
+    state
+        .search_open_pdf_button
+        .clone()
+        .connect_clicked(move |_| {
+            if let Some(state) = weak.upgrade() {
+                if let Some(item) = selection_for_pdf.selected_item() {
+                    if let Some(hit) = item.downcast::<BoxedAnyObject>().ok() {
+                        let hit = hit.borrow::<SearchHit>().clone();
+                        state.open_pdf_at_match(&hit);
                     }
                 }
             }
@@ -588,6 +623,7 @@ impl AppState {
                 (!label.is_empty()).then(|| label.to_string())
             },
             file_labels: self.labels.borrow().search_map(),
+            use_index: self.search_use_index.is_active(),
             ..SearchOptions::default()
         }
     }
@@ -778,6 +814,19 @@ impl AppState {
                             file_entry(child, info)
                         })
                         .collect();
+                    {
+                        let labels = state.labels.borrow();
+                        for entry in &mut entries {
+                            if let Some(path) = entry.file.path() {
+                                let labels = labels.labels_for(&path);
+                                if !labels.is_empty() {
+                                    entry
+                                        .detail
+                                        .push_str(&format!(" · Labels: {}", labels.join(", ")));
+                                }
+                            }
+                        }
+                    }
                     sort_entries(&mut entries, state.folders_first.get());
                     state.store.remove_all();
                     for entry in entries {
@@ -841,6 +890,7 @@ impl AppState {
         self.search_cancel_button.set_sensitive(true);
         self.search_open_folder_button.set_sensitive(false);
         self.search_open_sagitta_button.set_sensitive(false);
+        self.search_open_pdf_button.set_sensitive(false);
         self.status.set_text("Searching…");
         if let Err(error) = search::spawn_search(root, query.to_string(), options, cancel, sender) {
             self.search_rx.borrow_mut().take();
@@ -871,6 +921,7 @@ impl AppState {
         self.stack.set_visible_child_name("files");
         self.search_open_folder_button.set_sensitive(false);
         self.search_open_sagitta_button.set_sensitive(false);
+        self.search_open_pdf_button.set_sensitive(false);
         self.status
             .set_text(&format!("{} items", self.store.n_items()));
     }
@@ -1002,6 +1053,47 @@ impl AppState {
                 .set_text(&format!("Could not launch Sagitta: {error}"));
         }
     }
+
+    fn open_pdf_at_match(&self, hit: &SearchHit) {
+        let Some(page) = hit.page else {
+            self.status.set_text("No page match for this PDF");
+            return;
+        };
+        let page_label = page.to_string();
+        if let Some(papers) = find_in_path("papers") {
+            if std::process::Command::new(papers)
+                .arg("--page-label")
+                .arg(&page_label)
+                .arg(&hit.path)
+                .spawn()
+                .is_ok()
+            {
+                return;
+            }
+        }
+        if let Some(flatpak) = find_in_path("flatpak") {
+            let installed = std::process::Command::new(&flatpak)
+                .args(["info", "org.gnome.Papers"])
+                .status()
+                .map(|status| status.success())
+                .unwrap_or(false);
+            if installed
+                && std::process::Command::new(&flatpak)
+                    .arg("run")
+                    .arg("org.gnome.Papers")
+                    .arg("--page-label")
+                    .arg(&page_label)
+                    .arg(&hit.path)
+                    .spawn()
+                    .is_ok()
+            {
+                return;
+            }
+        }
+        self.open_file(gio::File::for_path(&hit.path), &hit.name);
+        self.status
+            .set_text("Opened PDF; a page-targeting viewer was not available");
+    }
 }
 
 fn file_list_factory() -> gtk::SignalListItemFactory {
@@ -1108,12 +1200,20 @@ fn search_result_factory() -> gtk::SignalListItemFactory {
             return;
         };
         name.set_text(&hit.name);
-        path.set_text(&format!("{} · {}", hit.parent, hit.kind));
+        let mut path_text = format!("{} · {}", hit.parent, hit.kind);
+        if !hit.labels.is_empty() {
+            path_text.push_str(&format!(" · Labels: {}", hit.labels.join(", ")));
+        }
+        path.set_text(&path_text);
         excerpt.set_markup(&hit.excerpt_markup);
-        let tooltip = hit
-            .line
-            .map(|line| format!("Line {line} · {}", hit.excerpt))
-            .unwrap_or_else(|| hit.excerpt.clone());
+        let tooltip = if hit.kind == "PDF document" {
+            hit.page
+                .map(|page| format!("Page {page} · {}", hit.excerpt))
+        } else {
+            hit.line
+                .map(|line| format!("Line {line} · {}", hit.excerpt))
+        }
+        .unwrap_or_else(|| hit.excerpt.clone());
         excerpt.set_tooltip_text(Some(&tooltip));
     });
     factory
