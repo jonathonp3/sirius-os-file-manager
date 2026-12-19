@@ -1122,6 +1122,12 @@ fn build_ui(application: &adw::Application) {
             return glib::Propagation::Proceed;
         }
         let handled = match key {
+            gtk::gdk::Key::question | gtk::gdk::Key::slash => {
+                if let Some(state) = weak.upgrade() {
+                    state.show_shortcuts();
+                }
+                true
+            }
             gtk::gdk::Key::d | gtk::gdk::Key::D => {
                 if let Some(state) = weak.upgrade() {
                     state.bookmark_current();
@@ -1741,11 +1747,57 @@ impl AppState {
         });
         search_group.add(&index_row);
 
+        let help_group = adw::PreferencesGroup::new();
+        help_group.set_title("Help");
+        let shortcuts_row = adw::ActionRow::new();
+        shortcuts_row.set_title("Keyboard shortcuts");
+        shortcuts_row.set_subtitle("Show all Vela keyboard shortcuts");
+        let show_shortcuts_button = gtk::Button::with_label("Show");
+        shortcuts_row.add_suffix(&show_shortcuts_button);
+        let weak = Rc::downgrade(self);
+        show_shortcuts_button.connect_clicked(move |_| {
+            if let Some(state) = weak.upgrade() {
+                state.show_shortcuts();
+            }
+        });
+        help_group.add(&shortcuts_row);
+
         page.add(&view_group);
         page.add(&appearance_group);
         page.add(&search_group);
+        page.add(&help_group);
         preferences.add(&page);
         preferences.present();
+    }
+
+    fn show_shortcuts(self: &Rc<Self>) {
+        let dialog = adw::MessageDialog::new(
+            Some(&self.window),
+            Some("Keyboard Shortcuts"),
+            Some(
+                "Ctrl+T — New tab\n\
+                 Ctrl+W — Close tab\n\
+                 Ctrl+Shift+N — New folder\n\
+                 Ctrl+D — Add bookmark\n\
+                 Ctrl+Z — Undo\n\
+                 Ctrl+H — Show hidden files\n\
+                 Ctrl+I — Toggle icon view\n\
+                 Ctrl+A — Select all\n\
+                 Ctrl+C / Ctrl+X / Ctrl+V — Copy / cut / paste\n\
+                 F2 — Rename\n\
+                 Delete — Move to Trash\n\
+                 Shift+Delete — Delete permanently\n\
+                 Ctrl+Shift+C — Copy path\n\
+                 Ctrl+Alt+T — Open in Console\n\
+                 Ctrl+, — Settings\n\
+                 Ctrl+- / Ctrl+= / Ctrl+0 — Change icon size / reset\n\
+                 Ctrl+? — Show this shortcut reference",
+            ),
+        );
+        dialog.add_response("close", "Close");
+        dialog.set_default_response(Some("close"));
+        dialog.set_close_response("close");
+        dialog.present();
     }
 
     fn show_about(self: &Rc<Self>) {

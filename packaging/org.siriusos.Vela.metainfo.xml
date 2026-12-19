@@ -21,6 +21,9 @@
   </categories>
   <url type="homepage">https://github.com/jonathonp3/sirius-os-file-manager</url>
   <releases>
+    <release version="0.1.30" date="2026-12-20">
+      <description><p>Add a Keyboard shortcuts reference to Settings and bind Ctrl+? to open it.</p></description>
+    </release>
     <release version="0.1.29" date="2026-12-20">
       <description><p>Add an Add Bookmark menu item and allow sidebar bookmarks to be dragged into a new order, persisted in bookmarks.json.</p></description>
     </release>
