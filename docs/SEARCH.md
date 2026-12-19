@@ -21,12 +21,14 @@ The first search increment is implemented:
   match excerpt
 - Double-click opens a result in the default application
 - Open Containing Folder and explicit Cancel controls on the search page
+- Open in Sagitta for text-compatible results, passing file, line, query, and
+  case/regex options to Sagitta 0.1.7+
 - Background worker with progress, cancellation, size limits, binary skipping,
   hidden-file handling, and byte-safe highlighting
 - Search helper failures are reported as status warnings
 
 Not yet implemented: arbitrary location scopes, label filters, jump-to-match in
-a viewer, configurable size limits, and the optional search index.
+non-Sagitta viewers, configurable size limits, and the optional search index.
 
 ## DocSearchPro as a reference
 

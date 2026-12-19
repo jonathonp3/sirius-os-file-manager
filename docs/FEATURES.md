@@ -123,7 +123,7 @@ requirements.
 - [x] Result rows with filename, folder path, file type, and highlighted excerpt
 - [x] Open results in the default application
 - [x] Open Containing Folder from a selected result
-- [ ] Jump to the match where the viewer/format supports it
+- [x] Jump to the match in Sagitta for text-compatible results
 - [x] Built-in search engine; no shelling out to `find`/`grep` per query
 - [ ] User-defined file labels/tags
 - [x] Filter by file type and modified date

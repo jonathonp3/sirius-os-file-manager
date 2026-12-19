@@ -61,11 +61,13 @@ struct AppState {
     search_store: gio::ListStore,
     search_selection: gtk::SingleSelection,
     search_open_folder_button: gtk::Button,
+    search_open_sagitta_button: gtk::Button,
     search_cancel_button: gtk::Button,
     search_mode: gtk::DropDown,
     search_type: gtk::DropDown,
     search_date: gtk::DropDown,
     search_query: RefCell<Option<String>>,
+    search_options: RefCell<Option<SearchOptions>>,
     search_rx: RefCell<Option<Receiver<SearchEvent>>>,
     search_cancel: RefCell<Option<Arc<AtomicBool>>>,
 }
@@ -210,6 +212,11 @@ fn build_ui(application: &adw::Application) {
     search_scroll.set_vexpand(true);
     let search_open_folder_button = gtk::Button::with_label("Open Containing Folder");
     search_open_folder_button.set_sensitive(false);
+    let search_open_sagitta_button = gtk::Button::with_label("Open in Sagitta");
+    search_open_sagitta_button.set_tooltip_text(Some(
+        "Open the selected text result in Sagitta at the matching line",
+    ));
+    search_open_sagitta_button.set_sensitive(false);
     let search_cancel_button = gtk::Button::with_label("Cancel");
     search_cancel_button.set_sensitive(false);
     let search_mode = gtk::DropDown::from_strings(&["Contents", "File names"]);
@@ -238,6 +245,7 @@ fn build_ui(application: &adw::Application) {
     search_actions.set_margin_bottom(6);
     search_actions.set_margin_start(8);
     search_actions.set_margin_end(8);
+    search_actions.append(&search_open_sagitta_button);
     search_actions.append(&search_open_folder_button);
     search_actions.append(&search_cancel_button);
     let search_page = gtk::Box::new(gtk::Orientation::Vertical, 0);
@@ -299,11 +307,13 @@ fn build_ui(application: &adw::Application) {
         search_store,
         search_selection,
         search_open_folder_button,
+        search_open_sagitta_button,
         search_cancel_button,
         search_mode,
         search_type,
         search_date,
         search_query: RefCell::new(None),
+        search_options: RefCell::new(None),
         search_rx: RefCell::new(None),
         search_cancel: RefCell::new(None),
     });
@@ -416,10 +426,20 @@ fn build_ui(application: &adw::Application) {
         }
     });
     let open_button = state.search_open_folder_button.clone();
+    let open_sagitta_button = state.search_open_sagitta_button.clone();
     state
         .search_selection
         .connect_selected_item_notify(move |selection| {
-            open_button.set_sensitive(selection.selected_item().is_some());
+            let selected = selection.selected_item();
+            open_button.set_sensitive(selected.is_some());
+            let can_jump = selected
+                .and_then(|item| item.downcast::<BoxedAnyObject>().ok())
+                .map(|hit| {
+                    let hit = hit.borrow::<SearchHit>();
+                    hit.line.is_some() && is_sagitta_kind(&hit.kind)
+                })
+                .unwrap_or(false);
+            open_sagitta_button.set_sensitive(can_jump);
         });
     let weak = Rc::downgrade(&state);
     let selection_for_open = state.search_selection.clone();
@@ -438,6 +458,21 @@ fn build_ui(application: &adw::Application) {
                         if let Some(parent) = parent {
                             state.navigate_to(gio::File::for_path(parent), true);
                         }
+                    }
+                }
+            }
+        });
+    let weak = Rc::downgrade(&state);
+    let selection_for_sagitta = state.search_selection.clone();
+    state
+        .search_open_sagitta_button
+        .clone()
+        .connect_clicked(move |_| {
+            if let Some(state) = weak.upgrade() {
+                if let Some(item) = selection_for_sagitta.selected_item() {
+                    if let Some(hit) = item.downcast::<BoxedAnyObject>().ok() {
+                        let hit = hit.borrow::<SearchHit>().clone();
+                        state.open_in_sagitta(&hit);
                     }
                 }
             }
@@ -653,6 +688,7 @@ impl AppState {
         };
         self.cancel_search();
         *self.search_query.borrow_mut() = Some(query.to_string());
+        *self.search_options.borrow_mut() = Some(options.clone());
         let cancel = Arc::new(AtomicBool::new(false));
         *self.search_cancel.borrow_mut() = Some(cancel.clone());
         let (sender, receiver) = mpsc::channel();
@@ -661,6 +697,7 @@ impl AppState {
         self.stack.set_visible_child_name("search");
         self.search_cancel_button.set_sensitive(true);
         self.search_open_folder_button.set_sensitive(false);
+        self.search_open_sagitta_button.set_sensitive(false);
         self.status.set_text("Searching…");
         if let Err(error) = search::spawn_search(root, query.to_string(), options, cancel, sender) {
             self.search_rx.borrow_mut().take();
@@ -690,6 +727,7 @@ impl AppState {
         self.cancel_search();
         self.stack.set_visible_child_name("files");
         self.search_open_folder_button.set_sensitive(false);
+        self.search_open_sagitta_button.set_sensitive(false);
         self.status
             .set_text(&format!("{} items", self.store.n_items()));
     }
@@ -741,6 +779,35 @@ impl AppState {
         ) {
             self.status
                 .set_text(&format!("Could not open {name}: {error}"));
+        }
+    }
+
+    fn open_in_sagitta(&self, hit: &SearchHit) {
+        let Some(executable) = find_sagitta() else {
+            self.status
+                .set_text("Sagitta was not found. Install or update Sagitta to jump to matches.");
+            return;
+        };
+        let mut command = std::process::Command::new(executable);
+        command.env("DESKTOPINTEGRATION", "1");
+        if let Some(line) = hit.line {
+            command.arg("--line").arg(line.to_string());
+        }
+        if let Some(query) = self.search_query.borrow().as_ref() {
+            command.arg("--search").arg(query);
+            if let Some(options) = self.search_options.borrow().as_ref() {
+                if options.case_sensitive {
+                    command.arg("--case-sensitive");
+                }
+                if options.regex {
+                    command.arg("--regex");
+                }
+            }
+        }
+        command.arg(&hit.path);
+        if let Err(error) = command.spawn() {
+            self.status
+                .set_text(&format!("Could not launch Sagitta: {error}"));
         }
     }
 }
@@ -1065,4 +1132,82 @@ fn date_limit_from_index(index: u32) -> Option<u64> {
         3 => Some(30 * 24 * 60 * 60),
         _ => None,
     }
+}
+
+fn is_sagitta_kind(kind: &str) -> bool {
+    matches!(
+        kind,
+        "Text file"
+            | "Markdown document"
+            | "HTML document"
+            | "JSON file"
+            | "YAML file"
+            | "TOML file"
+            | "Rust source"
+            | "Python source"
+            | "Shell script"
+            | "JavaScript source"
+            | "TypeScript source"
+            | "CSS stylesheet"
+            | "XML file"
+            | "Log file"
+            | "File"
+    )
+}
+
+fn find_sagitta() -> Option<PathBuf> {
+    if let Some(path) = std::env::var_os("VELA_SAGITTA") {
+        let path = PathBuf::from(path);
+        if path.is_file() {
+            return Some(path);
+        }
+    }
+    if let Some(path) = find_in_path("sagitta") {
+        return Some(path);
+    }
+    let home = glib::home_dir();
+    for candidate in [
+        home.join(".local/appimages/sagitta.appimage"),
+        home.join("Applications/sagitta.appimage"),
+    ] {
+        if candidate.is_file() {
+            return Some(candidate);
+        }
+    }
+    for directory in [home.join(".local/appimages"), home.join("Applications")] {
+        let Ok(entries) = std::fs::read_dir(directory) else {
+            continue;
+        };
+        let mut matches: Vec<PathBuf> = entries
+            .filter_map(Result::ok)
+            .map(|entry| entry.path())
+            .filter(|path| {
+                path.is_file()
+                    && path
+                        .file_name()
+                        .map(|name| {
+                            name.to_string_lossy()
+                                .to_ascii_lowercase()
+                                .contains("sagitta")
+                        })
+                        .unwrap_or(false)
+            })
+            .collect();
+        matches.sort();
+        if let Some(path) = matches.into_iter().next() {
+            return Some(path);
+        }
+    }
+    None
+}
+
+fn find_in_path(program: &str) -> Option<PathBuf> {
+    let paths = std::env::var_os("PATH")?;
+    for directory in std::env::split_paths(&paths) {
+        let candidate = directory.join(program);
+        if candidate.is_file() {
+            return Some(candidate);
+        }
+    }
+    None
 }
