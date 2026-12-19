@@ -21,6 +21,9 @@
   </categories>
   <url type="homepage">https://github.com/jonathonp3/sirius-os-file-manager</url>
   <releases>
+    <release version="0.1.25" date="2026-12-20">
+      <description><p>Add a Start from template dropdown to the New Document dialog, listing files from ~/Templates while keeping the right-click menu to a single New Document action.</p></description>
+    </release>
     <release version="0.1.24" date="2026-12-20">
       <description><p>Simplify the empty-space New Document menu to a single New Document… dialog. Remove the template file entries and New Template action.</p></description>
     </release>

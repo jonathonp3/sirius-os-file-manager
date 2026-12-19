@@ -2531,14 +2531,26 @@ impl AppState {
                 .set_text("New documents are available for local folders only");
             return;
         };
+        let templates = template_files();
         let dialog = adw::MessageDialog::new(
             Some(&self.window),
             Some("New Document"),
-            Some("Enter a name and choose a format."),
+            Some("Enter a name and choose a blank format or a template."),
         );
         let name_entry = gtk::Entry::new();
         name_entry.set_placeholder_text(Some("foo"));
         name_entry.set_activates_default(true);
+        let mut start_labels = vec!["Blank document".to_string()];
+        for template in &templates {
+            start_labels.push(
+                template
+                    .file_name()
+                    .map(|name| name.to_string_lossy().to_string())
+                    .unwrap_or_else(|| "Template".to_string()),
+            );
+        }
+        let start_label_refs: Vec<&str> = start_labels.iter().map(String::as_str).collect();
+        let start_from = gtk::DropDown::from_strings(&start_label_refs);
         let format = gtk::DropDown::from_strings(&[
             "No extension",
             "Text (.txt)",
@@ -2557,16 +2569,43 @@ impl AppState {
         grid.attach(&name_label, 0, 0, 1, 1);
         name_entry.set_hexpand(true);
         grid.attach(&name_entry, 1, 0, 1, 1);
+        let start_from_label = gtk::Label::new(Some("Start from"));
+        start_from_label.set_xalign(0.0);
+        grid.attach(&start_from_label, 0, 1, 1, 1);
+        start_from.set_hexpand(true);
+        grid.attach(&start_from, 1, 1, 1, 1);
+        if templates.is_empty() {
+            start_from_label.set_visible(false);
+            start_from.set_visible(false);
+        }
         let format_label = gtk::Label::new(Some("Format"));
         format_label.set_xalign(0.0);
-        grid.attach(&format_label, 0, 1, 1, 1);
+        grid.attach(&format_label, 0, 2, 1, 1);
         format.set_hexpand(true);
-        grid.attach(&format, 1, 1, 1, 1);
+        grid.attach(&format, 1, 2, 1, 1);
         let error = gtk::Label::new(None);
         error.add_css_class("error");
         error.set_xalign(0.0);
         error.set_visible(false);
-        grid.attach(&error, 0, 2, 2, 1);
+        grid.attach(&error, 0, 3, 2, 1);
+
+        let templates_for_selection = templates.clone();
+        let name_for_selection = name_entry.clone();
+        let format_for_selection = format.clone();
+        start_from.connect_selected_notify(move |dropdown| {
+            let selected = dropdown.selected() as usize;
+            if selected == 0 {
+                format_for_selection.set_sensitive(true);
+            } else {
+                format_for_selection.set_sensitive(false);
+                if let Some(template) = templates_for_selection.get(selected - 1) {
+                    if let Some(name) = template.file_name() {
+                        name_for_selection.set_text(&name.to_string_lossy());
+                    }
+                }
+            }
+        });
+
         dialog.set_extra_child(Some(&grid));
         dialog.add_response("cancel", "Cancel");
         dialog.add_response("create", "Create");
@@ -2588,19 +2627,33 @@ impl AppState {
                 error.set_visible(true);
                 return;
             }
-            let selected_format = match format.selected() {
-                0 => NewDocumentFormat::None,
-                1 => NewDocumentFormat::Text,
-                2 => NewDocumentFormat::Markdown,
-                3 => NewDocumentFormat::Shell,
-                4 => NewDocumentFormat::Odt,
-                5 => NewDocumentFormat::Ods,
-                6 => NewDocumentFormat::Odp,
-                _ => NewDocumentFormat::Text,
+            let selected_template = if start_from.selected() > 0 {
+                templates.get((start_from.selected() - 1) as usize).cloned()
+            } else {
+                None
             };
-            let file_name = document_file_name(&name, selected_format);
-            let destination = unique_named_destination(&current_folder, &file_name);
-            if let Err(create_error) = create_document_file(&destination, selected_format) {
+            let (destination, create_result) = if let Some(template) = selected_template {
+                let file_name = template_document_file_name(&name, &template);
+                let destination = unique_named_destination(&current_folder, &file_name);
+                let result = copy_template_document(&template, &destination);
+                (destination, result)
+            } else {
+                let selected_format = match format.selected() {
+                    0 => NewDocumentFormat::None,
+                    1 => NewDocumentFormat::Text,
+                    2 => NewDocumentFormat::Markdown,
+                    3 => NewDocumentFormat::Shell,
+                    4 => NewDocumentFormat::Odt,
+                    5 => NewDocumentFormat::Ods,
+                    6 => NewDocumentFormat::Odp,
+                    _ => NewDocumentFormat::Text,
+                };
+                let file_name = document_file_name(&name, selected_format);
+                let destination = unique_named_destination(&current_folder, &file_name);
+                let result = create_document_file(&destination, selected_format);
+                (destination, result)
+            };
+            if let Err(create_error) = create_result {
                 error.set_text(&create_error);
                 error.set_visible(true);
                 return;
@@ -3824,6 +3877,55 @@ fn archive_name_base(input: &str, extension: &str) -> String {
     } else {
         name.to_string()
     }
+}
+
+fn template_files() -> Vec<PathBuf> {
+    let Some(directory) = glib::user_special_dir(glib::UserDirectory::Templates) else {
+        return Vec::new();
+    };
+    let Ok(entries) = std::fs::read_dir(directory) else {
+        return Vec::new();
+    };
+    let mut templates: Vec<PathBuf> = entries
+        .filter_map(Result::ok)
+        .map(|entry| entry.path())
+        .filter(|path| {
+            path.is_file()
+                && path
+                    .file_name()
+                    .map(|name| !name.to_string_lossy().starts_with('.'))
+                    .unwrap_or(false)
+        })
+        .collect();
+    templates.sort_by_key(|path| {
+        path.file_name()
+            .map(|name| name.to_string_lossy().to_lowercase())
+            .unwrap_or_default()
+    });
+    templates
+}
+
+fn template_document_file_name(name: &str, template: &std::path::Path) -> String {
+    let mut file_name = name.to_string();
+    if std::path::Path::new(name).extension().is_none() {
+        if let Some(extension) = template.extension() {
+            file_name.push('.');
+            file_name.push_str(&extension.to_string_lossy());
+        }
+    }
+    file_name
+}
+
+fn copy_template_document(
+    template: &std::path::Path,
+    destination: &std::path::Path,
+) -> Result<(), String> {
+    std::fs::copy(template, destination)
+        .map_err(|error| format!("Could not copy template: {error}"))?;
+    if let Ok(metadata) = std::fs::metadata(template) {
+        let _ = std::fs::set_permissions(destination, metadata.permissions());
+    }
+    Ok(())
 }
 
 fn document_file_name(name: &str, format: NewDocumentFormat) -> String {
