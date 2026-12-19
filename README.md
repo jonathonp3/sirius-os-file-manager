@@ -23,6 +23,8 @@ Early development. The initial 0.1 foundation currently provides:
 - AppImage packaging and GitHub latest-release workflow for Gearlever
 - Nautilus-style right-click file menu: Open, Cut, Copy, Move to, Copy to, Rename, Compress ZIP, Email, Trash, Delete Permanently, Properties, and Permissions
 - Nautilus-like row spacing in the list view
+- Compact single-line file rows for Nautilus-like density
+- Persistent scrollbars in the sidebar and main file/search views
 - Empty-space right-click menu: New Folder, new .txt/.md/.odt documents, Open With, Open in Console, Paste, and Select All
 - Empty-space left-click clears the current file selection
 - Ctrl+Z undo for local copy, move, rename, new-folder, new-document, and compress operations

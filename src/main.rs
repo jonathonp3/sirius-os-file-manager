@@ -236,7 +236,7 @@ fn build_ui(application: &adw::Application) {
     }
     let layout_provider = gtk::CssProvider::new();
     layout_provider
-        .load_from_string("listview.vela-file-list > row { margin: 2px 6px; border-radius: 6px; }");
+        .load_from_string("listview.vela-file-list > row { margin: 1px 6px; border-radius: 6px; }");
     if let Some(display) = gtk::gdk::Display::default() {
         gtk::style_context_add_provider_for_display(
             &display,
@@ -350,7 +350,8 @@ fn build_ui(application: &adw::Application) {
         sidebar.append(&place_row(place));
     }
     let sidebar_scroll = gtk::ScrolledWindow::new();
-    sidebar_scroll.set_policy(gtk::PolicyType::Never, gtk::PolicyType::Automatic);
+    sidebar_scroll.set_overlay_scrolling(false);
+    sidebar_scroll.set_policy(gtk::PolicyType::Never, gtk::PolicyType::Always);
     sidebar_scroll.set_child(Some(&sidebar));
     sidebar_scroll.set_size_request(205, -1);
 
@@ -363,7 +364,8 @@ fn build_ui(application: &adw::Application) {
     list_view.set_vexpand(true);
     list_view.set_hexpand(true);
     let list_scroll = gtk::ScrolledWindow::new();
-    list_scroll.set_policy(gtk::PolicyType::Automatic, gtk::PolicyType::Automatic);
+    list_scroll.set_overlay_scrolling(false);
+    list_scroll.set_policy(gtk::PolicyType::Automatic, gtk::PolicyType::Always);
     list_scroll.set_child(Some(&list_view));
     list_scroll.set_hexpand(true);
     list_scroll.set_vexpand(true);
@@ -376,7 +378,8 @@ fn build_ui(application: &adw::Application) {
     attach_empty_space_context_menu(&list_view);
     attach_empty_space_context_menu(&grid_view);
     let grid_scroll = gtk::ScrolledWindow::new();
-    grid_scroll.set_policy(gtk::PolicyType::Automatic, gtk::PolicyType::Automatic);
+    grid_scroll.set_overlay_scrolling(false);
+    grid_scroll.set_policy(gtk::PolicyType::Automatic, gtk::PolicyType::Always);
     grid_scroll.set_child(Some(&grid_view));
     grid_scroll.set_hexpand(true);
     grid_scroll.set_vexpand(true);
@@ -400,7 +403,8 @@ fn build_ui(application: &adw::Application) {
     search_view.set_vexpand(true);
     search_view.set_hexpand(true);
     let search_scroll = gtk::ScrolledWindow::new();
-    search_scroll.set_policy(gtk::PolicyType::Automatic, gtk::PolicyType::Automatic);
+    search_scroll.set_overlay_scrolling(false);
+    search_scroll.set_policy(gtk::PolicyType::Automatic, gtk::PolicyType::Always);
     search_scroll.set_child(Some(&search_view));
     search_scroll.set_hexpand(true);
     search_scroll.set_vexpand(true);
@@ -3741,20 +3745,22 @@ fn file_list_factory() -> gtk::SignalListItemFactory {
         };
         let row = gtk::Box::new(gtk::Orientation::Horizontal, 10);
         row.add_css_class("vela-file-row");
-        row.set_margin_top(4);
-        row.set_margin_bottom(4);
+        row.set_margin_top(2);
+        row.set_margin_bottom(2);
         row.set_margin_start(6);
         row.set_margin_end(6);
         let icon = gtk::Image::new();
-        icon.set_pixel_size(32);
-        let text = gtk::Box::new(gtk::Orientation::Vertical, 0);
+        icon.set_pixel_size(24);
+        let text = gtk::Box::new(gtk::Orientation::Horizontal, 8);
         text.set_hexpand(true);
         let name = gtk::Label::new(None);
         name.set_xalign(0.0);
+        name.set_hexpand(true);
         name.set_ellipsize(gtk::pango::EllipsizeMode::Middle);
         let detail = gtk::Label::new(None);
-        detail.set_xalign(0.0);
+        detail.set_xalign(1.0);
         detail.set_ellipsize(gtk::pango::EllipsizeMode::End);
+        detail.set_max_width_chars(28);
         detail.add_css_class("dim-label");
         text.append(&name);
         text.append(&detail);
