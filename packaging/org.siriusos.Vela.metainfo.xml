@@ -21,6 +21,9 @@
   </categories>
   <url type="homepage">https://github.com/jonathonp3/sirius-os-file-manager</url>
   <releases>
+    <release version="0.1.2" date="2026-12-19">
+      <description><p>Add remote copy/move over GIO for SFTP and other network locations, plus optional saved network connections in the sidebar. Saved connection URIs are stored without passwords.</p></description>
+    </release>
     <release version="0.1.1" date="2026-12-19">
       <description><p>Add GVfs network locations, including SFTP, SMB, FTP, WebDAV, and NFS, with Connect to Server, credential prompts, and Other Locations/Network sidebar shortcuts.</p></description>
     </release>

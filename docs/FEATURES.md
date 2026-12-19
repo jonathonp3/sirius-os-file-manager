@@ -90,13 +90,15 @@ foundation.
 - [x] Other Locations view
 - [x] Network view with discovered servers and shares
 - [x] Connect to Server for SFTP, SMB/CIFS, FTP, WebDAV/WebDAVS, and NFS
-- [ ] Saved connections and remote bookmarks
+- [x] Saved connections in the sidebar
+- [ ] Remote bookmarks and connection editing/removal
 - [x] Automatic mount on connect
 - [ ] Explicit unmount and reconnect behavior
 - [x] Native credential prompts through GtkMountOperation
 - [ ] Anonymous/domain/user options and explicit secret-service storage controls
 - [ ] Remote indicators, offline state, timeout, and retry messages
-- [ ] Remote copy/move/delete with progress and cancellation
+- [x] Remote copy/move with progress and cancellation
+- [ ] Remote rename, new folder, and delete
 - [ ] MTP/camera/iPhone devices as sidebar locations
 - [x] URI schemes handled through GIO/GVfs, not custom protocol stacks
 

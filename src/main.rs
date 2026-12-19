@@ -23,7 +23,9 @@ use search::{FileTypeFilter, SearchEvent, SearchHit, SearchOptions};
 
 mod labels;
 use labels::{Labels, parse_label_text};
+mod connections;
 mod index;
+use connections::ConnectionStore;
 
 thread_local! {
     static CURRENT_APP: RefCell<Option<Rc<AppState>>> = const { RefCell::new(None) };
@@ -31,8 +33,8 @@ thread_local! {
 
 #[derive(Clone)]
 struct Place {
-    label: &'static str,
-    icon: &'static str,
+    label: String,
+    icon: String,
     file: gio::File,
 }
 
@@ -47,7 +49,7 @@ struct FileEntry {
 
 #[derive(Clone)]
 struct FileClipboard {
-    paths: Vec<PathBuf>,
+    items: Vec<String>,
     cut: bool,
 }
 
@@ -64,6 +66,20 @@ struct OperationRequest {
     destination: PathBuf,
     cut: bool,
     policy: ConflictPolicy,
+}
+
+#[derive(Clone)]
+struct RemoteOperationRequest {
+    sources: Vec<String>,
+    destination: String,
+    cut: bool,
+    policy: ConflictPolicy,
+}
+
+#[derive(Clone)]
+enum OperationJob {
+    Local(OperationRequest),
+    Remote(RemoteOperationRequest),
 }
 
 #[derive(Debug)]
@@ -132,9 +148,10 @@ struct AppState {
     search_options: RefCell<Option<SearchOptions>>,
     labels: RefCell<Labels>,
     file_clipboard: RefCell<Option<FileClipboard>>,
-    operation_queue: RefCell<VecDeque<OperationRequest>>,
+    operation_queue: RefCell<VecDeque<OperationJob>>,
     operation_rx: RefCell<Option<Receiver<OperationEvent>>>,
     operation_cancel: RefCell<Option<Arc<AtomicBool>>>,
+    operation_gio_cancel: RefCell<Option<gio::Cancellable>>,
     operation_active: Cell<bool>,
     operation_revealer: gtk::Revealer,
     operation_label: gtk::Label,
@@ -143,6 +160,8 @@ struct AppState {
     tabs: RefCell<Vec<BrowserTab>>,
     active_tab: Cell<usize>,
     tab_bar: gtk::Box,
+    sidebar: gtk::ListBox,
+    connections: RefCell<ConnectionStore>,
     search_rx: RefCell<Option<Receiver<SearchEvent>>>,
     search_cancel: RefCell<Option<Arc<AtomicBool>>>,
 }
@@ -254,22 +273,11 @@ fn build_ui(application: &adw::Application) {
     let sidebar = gtk::ListBox::new();
     sidebar.add_css_class("navigation-sidebar");
     sidebar.set_selection_mode(gtk::SelectionMode::Single);
-    let places = build_places();
+    let connections = ConnectionStore::load();
+    let mut places = build_places();
+    append_saved_places(&mut places, &connections);
     for place in &places {
-        let row = gtk::ListBoxRow::new();
-        let row_box = gtk::Box::new(gtk::Orientation::Horizontal, 10);
-        row_box.set_margin_top(6);
-        row_box.set_margin_bottom(6);
-        row_box.set_margin_start(8);
-        row_box.set_margin_end(8);
-        let icon = gtk::Image::from_icon_name(place.icon);
-        let label = gtk::Label::new(Some(place.label));
-        label.set_xalign(0.0);
-        row_box.append(&icon);
-        row_box.append(&label);
-        row.set_child(Some(&row_box));
-        row.set_activatable(true);
-        sidebar.append(&row);
+        sidebar.append(&place_row(place));
     }
     let sidebar_scroll = gtk::ScrolledWindow::new();
     sidebar_scroll.set_policy(gtk::PolicyType::Never, gtk::PolicyType::Automatic);
@@ -530,6 +538,7 @@ fn build_ui(application: &adw::Application) {
         operation_queue: RefCell::new(VecDeque::new()),
         operation_rx: RefCell::new(None),
         operation_cancel: RefCell::new(None),
+        operation_gio_cancel: RefCell::new(None),
         operation_active: Cell::new(false),
         operation_revealer,
         operation_label,
@@ -538,6 +547,8 @@ fn build_ui(application: &adw::Application) {
         tabs: RefCell::new(initial_tabs),
         active_tab: Cell::new(0),
         tab_bar: tab_bar.clone(),
+        sidebar: sidebar.clone(),
+        connections: RefCell::new(connections),
         search_rx: RefCell::new(None),
         search_cancel: RefCell::new(None),
     });
@@ -645,7 +656,12 @@ fn build_ui(application: &adw::Application) {
     sidebar.connect_row_activated(move |_, row| {
         if let Some(state) = weak.upgrade() {
             if let Some(place) = state.places.borrow().get(row.index() as usize) {
-                state.navigate_to(place.file.clone(), true);
+                let uri = place.file.uri().to_string();
+                if needs_network_mount(&uri) {
+                    state.connect_to_location(&uri, None);
+                } else {
+                    state.navigate_to(place.file.clone(), true);
+                }
             }
         }
     });
@@ -1079,7 +1095,7 @@ impl AppState {
             return;
         };
         if needs_network_mount(&file.uri()) {
-            self.connect_to_location(&file.uri());
+            self.connect_to_location(&file.uri(), None);
         } else {
             self.navigate_to(file, true);
         }
@@ -1157,9 +1173,14 @@ impl AppState {
         let address = gtk::Entry::new();
         address.set_placeholder_text(Some("user@host or sftp://user@host/path"));
         address.set_activates_default(true);
+        let name_entry = gtk::Entry::new();
+        name_entry.set_placeholder_text(Some("Connection name (optional)"));
+        let save_connection = gtk::CheckButton::with_label("Save connection to sidebar");
         let box_ = gtk::Box::new(gtk::Orientation::Vertical, 6);
         box_.append(&scheme);
         box_.append(&address);
+        box_.append(&name_entry);
+        box_.append(&save_connection);
         dialog.set_extra_child(Some(&box_));
         dialog.add_response("cancel", "Cancel");
         dialog.add_response("connect", "Connect");
@@ -1174,7 +1195,7 @@ impl AppState {
                         state.status.set_text("Enter a server or URI");
                     } else {
                         let uri = if address.contains("://") {
-                            address
+                            address.clone()
                         } else {
                             let scheme = match scheme.selected() {
                                 0 => "sftp",
@@ -1187,7 +1208,15 @@ impl AppState {
                             };
                             format!("{scheme}://{address}")
                         };
-                        state.connect_to_location(&uri);
+                        let save_label = save_connection.is_active().then(|| {
+                            let name = name_entry.text().trim().to_string();
+                            if name.is_empty() {
+                                address.clone()
+                            } else {
+                                name
+                            }
+                        });
+                        state.connect_to_location(&uri, save_label);
                     }
                 }
             }
@@ -1196,7 +1225,7 @@ impl AppState {
         dialog.present();
     }
 
-    fn connect_to_location(self: &Rc<Self>, uri: &str) {
+    fn connect_to_location(self: &Rc<Self>, uri: &str, save_label: Option<String>) {
         let file = gio::File::for_uri(uri);
         if !needs_network_mount(uri) {
             self.navigate_to(file, true);
@@ -1205,6 +1234,7 @@ impl AppState {
         self.status.set_text(&format!("Connecting to {uri}…"));
         let operation = gtk::MountOperation::new(Some(&self.window));
         let weak = Rc::downgrade(self);
+        let uri = uri.to_string();
         glib::spawn_future_local(async move {
             let result = file
                 .mount_enclosing_volume_future(gio::MountMountFlags::NONE, Some(&operation))
@@ -1213,7 +1243,21 @@ impl AppState {
                 return;
             };
             match result {
-                Ok(()) => state.navigate_to(file, true),
+                Ok(()) => {
+                    if let Some(label) = save_label {
+                        match state.connections.borrow_mut().add(label, uri) {
+                            Ok(()) => {
+                                state.refresh_sidebar();
+                            }
+                            Err(error) => {
+                                state.status.set_text(&format!(
+                                    "Connected, but could not save connection: {error}"
+                                ));
+                            }
+                        }
+                    }
+                    state.navigate_to(file, true);
+                }
                 Err(error) => {
                     state
                         .status
@@ -1221,6 +1265,21 @@ impl AppState {
                 }
             }
         });
+    }
+
+    fn refresh_sidebar(self: &Rc<Self>) {
+        let mut places = build_places();
+        {
+            let connections = self.connections.borrow();
+            append_saved_places(&mut places, &connections);
+        }
+        *self.places.borrow_mut() = places.clone();
+        while let Some(child) = self.sidebar.first_child() {
+            self.sidebar.remove(&child);
+        }
+        for place in &places {
+            self.sidebar.append(&place_row(place));
+        }
     }
 
     fn update_location(self: &Rc<Self>, file: &gio::File) {
@@ -1675,14 +1734,21 @@ impl AppState {
             .collect()
     }
 
+    fn selected_uris(&self) -> Vec<String> {
+        self.selected_file_entries()
+            .into_iter()
+            .map(|entry| entry.file.uri().to_string())
+            .collect()
+    }
+
     fn copy_selected_to_clipboard(&self) {
-        let paths = self.selected_local_paths();
-        if paths.is_empty() {
-            self.status.set_text("Select local items to copy");
+        let items = self.selected_uris();
+        if items.is_empty() {
+            self.status.set_text("Select items to copy");
             return;
         }
-        let count = paths.len();
-        *self.file_clipboard.borrow_mut() = Some(FileClipboard { paths, cut: false });
+        let count = items.len();
+        *self.file_clipboard.borrow_mut() = Some(FileClipboard { items, cut: false });
         self.status.set_text(&format!(
             "Copied {count} item{}",
             if count == 1 { "" } else { "s" }
@@ -1690,13 +1756,13 @@ impl AppState {
     }
 
     fn cut_selected_to_clipboard(&self) {
-        let paths = self.selected_local_paths();
-        if paths.is_empty() {
-            self.status.set_text("Select local items to cut");
+        let items = self.selected_uris();
+        if items.is_empty() {
+            self.status.set_text("Select items to cut");
             return;
         }
-        let count = paths.len();
-        *self.file_clipboard.borrow_mut() = Some(FileClipboard { paths, cut: true });
+        let count = items.len();
+        *self.file_clipboard.borrow_mut() = Some(FileClipboard { items, cut: true });
         self.status.set_text(&format!(
             "Cut {count} item{}",
             if count == 1 { "" } else { "s" }
@@ -1704,34 +1770,58 @@ impl AppState {
     }
 
     fn paste_clipboard(self: &Rc<Self>) {
-        let Some(destination_directory) = self
-            .current_file
-            .borrow()
-            .as_ref()
-            .and_then(|file| file.path())
-        else {
-            self.status
-                .set_text("Paste is available for local folders only");
+        let Some(destination) = self.current_file.borrow().clone() else {
+            self.status.set_text("No destination folder");
             return;
         };
         let Some(clipboard) = self.file_clipboard.borrow().clone() else {
             self.status.set_text("Nothing to paste");
             return;
         };
-        let request = OperationRequest {
-            sources: clipboard.paths,
-            destination: destination_directory,
-            cut: clipboard.cut,
-            policy: ConflictPolicy::KeepBoth,
-        };
-        if operation_has_conflicts(&request) {
-            self.ask_conflict_policy(request);
+        if clipboard.items.is_empty() {
+            self.status.set_text("Nothing to paste");
+            return;
+        }
+        let all_local = destination.path().is_some()
+            && clipboard
+                .items
+                .iter()
+                .all(|uri| gio::File::for_uri(uri).path().is_some());
+        if all_local {
+            let sources: Vec<PathBuf> = clipboard
+                .items
+                .iter()
+                .filter_map(|uri| gio::File::for_uri(uri).path())
+                .collect();
+            let request = OperationRequest {
+                sources,
+                destination: destination.path().unwrap_or_default(),
+                cut: clipboard.cut,
+                policy: ConflictPolicy::KeepBoth,
+            };
+            let has_conflicts = operation_has_conflicts(&request);
+            let job = OperationJob::Local(request);
+            if has_conflicts {
+                self.ask_conflict_policy(job);
+            } else {
+                self.enqueue_operation(job);
+            }
         } else {
-            self.enqueue_operation(request);
+            let request = RemoteOperationRequest {
+                sources: clipboard.items,
+                destination: destination.uri().to_string(),
+                cut: clipboard.cut,
+                policy: ConflictPolicy::KeepBoth,
+            };
+            if remote_operation_has_conflicts(&request) {
+                self.ask_conflict_policy(OperationJob::Remote(request));
+            } else {
+                self.enqueue_operation(OperationJob::Remote(request));
+            }
         }
     }
 
-    fn ask_conflict_policy(self: &Rc<Self>, request: OperationRequest) {
+    fn ask_conflict_policy(self: &Rc<Self>, job: OperationJob) {
         let dialog = adw::MessageDialog::new(
             Some(&self.window),
             Some("File Already Exists"),
@@ -1754,9 +1844,12 @@ impl AppState {
                     _ => None,
                 };
                 if let Some(policy) = policy {
-                    let mut request = request.clone();
-                    request.policy = policy;
-                    state.enqueue_operation(request);
+                    let mut job = job.clone();
+                    match &mut job {
+                        OperationJob::Local(request) => request.policy = policy,
+                        OperationJob::Remote(request) => request.policy = policy,
+                    }
+                    state.enqueue_operation(job);
                 }
             }
             dialog.close();
@@ -1764,37 +1857,46 @@ impl AppState {
         dialog.present();
     }
 
-    fn enqueue_operation(self: &Rc<Self>, request: OperationRequest) {
-        if request.cut {
+    fn enqueue_operation(self: &Rc<Self>, job: OperationJob) {
+        let cut = match &job {
+            OperationJob::Local(request) => request.cut,
+            OperationJob::Remote(request) => request.cut,
+        };
+        if cut {
             *self.file_clipboard.borrow_mut() = None;
         }
         if self.operation_active.get() {
-            self.operation_queue.borrow_mut().push_back(request);
+            self.operation_queue.borrow_mut().push_back(job);
             self.status.set_text("File operation queued");
             return;
         }
-        self.start_operation(request);
+        self.start_operation(job);
     }
 
-    fn start_operation(self: &Rc<Self>, request: OperationRequest) {
+    fn start_operation(self: &Rc<Self>, job: OperationJob) {
         self.operation_active.set(true);
         let cancel = Arc::new(AtomicBool::new(false));
+        let gio_cancel = gio::Cancellable::new();
         *self.operation_cancel.borrow_mut() = Some(cancel.clone());
+        *self.operation_gio_cancel.borrow_mut() = Some(gio_cancel.clone());
         let (sender, receiver) = mpsc::channel();
         *self.operation_rx.borrow_mut() = Some(receiver);
         self.operation_revealer.set_reveal_child(true);
         self.operation_label.set_text("Preparing file operation…");
         self.operation_progress.set_fraction(0.0);
         self.operation_cancel_button.set_sensitive(true);
-        std::thread::spawn(move || run_operation(request, cancel, sender));
+        std::thread::spawn(move || run_job(job, cancel, gio_cancel, sender));
     }
 
     fn request_operation_cancel(&self) {
         if let Some(cancel) = self.operation_cancel.borrow().as_ref() {
             cancel.store(true, Ordering::Relaxed);
-            self.operation_cancel_button.set_sensitive(false);
-            self.operation_label.set_text("Cancelling…");
         }
+        if let Some(cancel) = self.operation_gio_cancel.borrow().as_ref() {
+            cancel.cancel();
+        }
+        self.operation_cancel_button.set_sensitive(false);
+        self.operation_label.set_text("Cancelling…");
     }
 
     fn handle_operation_event(self: &Rc<Self>, event: OperationEvent) {
@@ -1820,6 +1922,7 @@ impl AppState {
             } => {
                 self.operation_rx.borrow_mut().take();
                 self.operation_cancel.borrow_mut().take();
+                self.operation_gio_cancel.borrow_mut().take();
                 self.operation_active.set(false);
                 let mut parts = Vec::new();
                 if copied > 0 {
@@ -2426,12 +2529,47 @@ fn needs_network_mount(uri: &str) -> bool {
     )
 }
 
+fn place(label: &str, icon: &str, file: gio::File) -> Place {
+    Place {
+        label: label.to_string(),
+        icon: icon.to_string(),
+        file,
+    }
+}
+
+fn place_row(place: &Place) -> gtk::ListBoxRow {
+    let row = gtk::ListBoxRow::new();
+    let row_box = gtk::Box::new(gtk::Orientation::Horizontal, 10);
+    row_box.set_margin_top(6);
+    row_box.set_margin_bottom(6);
+    row_box.set_margin_start(8);
+    row_box.set_margin_end(8);
+    let icon = gtk::Image::from_icon_name(&place.icon);
+    let label = gtk::Label::new(Some(&place.label));
+    label.set_xalign(0.0);
+    row_box.append(&icon);
+    row_box.append(&label);
+    row.set_child(Some(&row_box));
+    row.set_activatable(true);
+    row
+}
+
+fn append_saved_places(places: &mut Vec<Place>, connections: &ConnectionStore) {
+    for connection in connections.connections() {
+        places.push(place(
+            &connection.label,
+            "network-server-symbolic",
+            gio::File::for_uri(&connection.uri),
+        ));
+    }
+}
+
 fn build_places() -> Vec<Place> {
-    let mut places = vec![Place {
-        label: "Home",
-        icon: "user-home-symbolic",
-        file: gio::File::for_path(glib::home_dir()),
-    }];
+    let mut places = vec![place(
+        "Home",
+        "user-home-symbolic",
+        gio::File::for_path(glib::home_dir()),
+    )];
     for (directory, label, icon) in [
         (
             glib::UserDirectory::Desktop,
@@ -2462,29 +2600,25 @@ fn build_places() -> Vec<Place> {
     ] {
         if let Some(path) = glib::user_special_dir(directory) {
             if path.is_dir() {
-                places.push(Place {
-                    label,
-                    icon,
-                    file: gio::File::for_path(path),
-                });
+                places.push(place(label, icon, gio::File::for_path(path)));
             }
         }
     }
-    places.push(Place {
-        label: "Other Locations",
-        icon: "computer-symbolic",
-        file: gio::File::for_uri("computer:///"),
-    });
-    places.push(Place {
-        label: "Network",
-        icon: "network-workgroup-symbolic",
-        file: gio::File::for_uri("network:///"),
-    });
-    places.push(Place {
-        label: "Trash",
-        icon: "user-trash-symbolic",
-        file: gio::File::for_uri("trash:///"),
-    });
+    places.push(place(
+        "Other Locations",
+        "computer-symbolic",
+        gio::File::for_uri("computer:///"),
+    ));
+    places.push(place(
+        "Network",
+        "network-workgroup-symbolic",
+        gio::File::for_uri("network:///"),
+    ));
+    places.push(place(
+        "Trash",
+        "user-trash-symbolic",
+        gio::File::for_uri("trash:///"),
+    ));
     places
 }
 
@@ -2708,6 +2842,306 @@ fn move_operation(
     }
     copy_tree_operation(source, destination, cancel, progress)?;
     remove_path(source).map_err(|error| format!("{}: {error}", source.display()))
+}
+
+fn remote_operation_has_conflicts(request: &RemoteOperationRequest) -> bool {
+    let destination = gio::File::for_uri(&request.destination);
+    request.sources.iter().any(|source_uri| {
+        let source = gio::File::for_uri(source_uri);
+        let Some(name) = source.basename() else {
+            return false;
+        };
+        if source
+            .parent()
+            .map(|parent| parent.uri().to_string())
+            .as_deref()
+            == Some(request.destination.as_str())
+        {
+            return false;
+        }
+        destination
+            .child(name)
+            .query_exists(None::<&gio::Cancellable>)
+    })
+}
+
+fn count_gio_path(file: &gio::File, cancellable: &gio::Cancellable) -> usize {
+    if file.query_file_type(gio::FileQueryInfoFlags::NONE, Some(cancellable))
+        != gio::FileType::Directory
+    {
+        return 1;
+    }
+    let mut total = 1;
+    if let Ok(enumerator) = file.enumerate_children(
+        "standard::name,standard::type",
+        gio::FileQueryInfoFlags::NONE,
+        Some(cancellable),
+    ) {
+        while let Ok(Some(info)) = enumerator.next_file(Some(cancellable)) {
+            total += count_gio_path(&enumerator.child(&info), cancellable);
+        }
+    }
+    total
+}
+
+fn remote_copy_destination(directory: &gio::File, source: &gio::File) -> gio::File {
+    let base = source.basename().unwrap_or_else(|| PathBuf::from("item"));
+    let candidate = directory.child(&base);
+    if !candidate.query_exists(None::<&gio::Cancellable>) {
+        return candidate;
+    }
+    let stem = base
+        .file_stem()
+        .map(|stem| stem.to_string_lossy().to_string())
+        .unwrap_or_else(|| "item".to_string());
+    let extension = base
+        .extension()
+        .map(|extension| format!(".{}", extension.to_string_lossy()))
+        .unwrap_or_default();
+    for index in 1.. {
+        let suffix = if index == 1 {
+            " (copy)".to_string()
+        } else {
+            format!(" (copy {index})")
+        };
+        let candidate = directory.child(format!("{stem}{suffix}{extension}"));
+        if !candidate.query_exists(None::<&gio::Cancellable>) {
+            return candidate;
+        }
+    }
+    unreachable!()
+}
+
+fn delete_gio_tree(file: &gio::File, cancellable: &gio::Cancellable) -> Result<(), String> {
+    if file.query_file_type(gio::FileQueryInfoFlags::NONE, Some(cancellable))
+        == gio::FileType::Directory
+    {
+        let enumerator = file
+            .enumerate_children(
+                "standard::name,standard::type",
+                gio::FileQueryInfoFlags::NONE,
+                Some(cancellable),
+            )
+            .map_err(|error| format!("{}: {error}", file.uri()))?;
+        while let Some(info) = enumerator
+            .next_file(Some(cancellable))
+            .map_err(|error| format!("{}: {error}", file.uri()))?
+        {
+            delete_gio_tree(&enumerator.child(&info), cancellable)?;
+        }
+    }
+    file.delete(Some(cancellable))
+        .map_err(|error| format!("{}: {error}", file.uri()))
+}
+
+fn copy_gio_tree(
+    source: &gio::File,
+    destination: &gio::File,
+    cancel: &AtomicBool,
+    cancellable: &gio::Cancellable,
+    progress: &mut OperationProgress<'_>,
+) -> Result<(), String> {
+    if cancel.load(Ordering::Relaxed) || cancellable.is_cancelled() {
+        return Err("Cancelled".to_string());
+    }
+    let file_type = source.query_file_type(gio::FileQueryInfoFlags::NONE, Some(cancellable));
+    if file_type == gio::FileType::Directory {
+        destination
+            .make_directory_with_parents(Some(cancellable))
+            .map_err(|error| format!("{}: {error}", destination.uri()))?;
+        progress.advance(&source.basename().unwrap_or_default(), 1);
+        let enumerator = source
+            .enumerate_children(
+                "standard::name,standard::type",
+                gio::FileQueryInfoFlags::NONE,
+                Some(cancellable),
+            )
+            .map_err(|error| format!("{}: {error}", source.uri()))?;
+        while let Some(info) = enumerator
+            .next_file(Some(cancellable))
+            .map_err(|error| format!("{}: {error}", source.uri()))?
+        {
+            copy_gio_tree(
+                &enumerator.child(&info),
+                &destination.child(info.name()),
+                cancel,
+                cancellable,
+                progress,
+            )?;
+        }
+    } else {
+        source
+            .copy(
+                destination,
+                gio::FileCopyFlags::NONE,
+                Some(cancellable),
+                None,
+            )
+            .map_err(|error| format!("{}: {error}", source.uri()))?;
+        progress.advance(&source.basename().unwrap_or_default(), 1);
+    }
+    Ok(())
+}
+
+fn move_gio_file(
+    source: &gio::File,
+    destination: &gio::File,
+    cancel: &AtomicBool,
+    cancellable: &gio::Cancellable,
+    progress: &mut OperationProgress<'_>,
+) -> Result<(), String> {
+    if cancel.load(Ordering::Relaxed) || cancellable.is_cancelled() {
+        return Err("Cancelled".to_string());
+    }
+    if source
+        .move_(
+            destination,
+            gio::FileCopyFlags::NONE,
+            Some(cancellable),
+            None,
+        )
+        .is_ok()
+    {
+        progress.advance(
+            &source.basename().unwrap_or_default(),
+            count_gio_path(source, cancellable),
+        );
+        return Ok(());
+    }
+    copy_gio_tree(source, destination, cancel, cancellable, progress)?;
+    delete_gio_tree(source, cancellable)
+}
+
+fn run_job(
+    job: OperationJob,
+    cancel: Arc<AtomicBool>,
+    gio_cancel: gio::Cancellable,
+    sender: Sender<OperationEvent>,
+) {
+    match job {
+        OperationJob::Local(request) => run_operation(request, cancel, sender),
+        OperationJob::Remote(request) => run_remote_operation(request, cancel, gio_cancel, sender),
+    }
+}
+
+fn run_remote_operation(
+    request: RemoteOperationRequest,
+    cancel: Arc<AtomicBool>,
+    gio_cancel: gio::Cancellable,
+    sender: Sender<OperationEvent>,
+) {
+    let destination = gio::File::for_uri(&request.destination);
+    let sources: Vec<gio::File> = request
+        .sources
+        .iter()
+        .map(|uri| gio::File::for_uri(uri))
+        .collect();
+    let total = sources
+        .iter()
+        .map(|source| count_gio_path(source, &gio_cancel))
+        .sum::<usize>();
+    let mut progress = OperationProgress {
+        sender: &sender,
+        total,
+        completed: 0,
+    };
+    let mut copied = 0usize;
+    let mut moved = 0usize;
+    let mut skipped = 0usize;
+    let mut errors = Vec::new();
+    let mut cancelled = false;
+
+    for source in &sources {
+        if cancel.load(Ordering::Relaxed) || gio_cancel.is_cancelled() {
+            cancelled = true;
+            break;
+        }
+        if !source.query_exists(Some(&gio_cancel)) {
+            errors.push(format!("{} no longer exists", source.uri()));
+            continue;
+        }
+        let is_directory = source.query_file_type(gio::FileQueryInfoFlags::NONE, Some(&gio_cancel))
+            == gio::FileType::Directory;
+        let destination_uri = request.destination.trim_end_matches('/').to_string();
+        let source_uri = source.uri().trim_end_matches('/').to_string();
+        if is_directory && destination_uri.starts_with(&format!("{source_uri}/")) {
+            errors.push(format!("{} is inside itself", source.uri()));
+            continue;
+        }
+        let Some(name) = source.basename() else {
+            continue;
+        };
+        let source_parent = source.parent().map(|parent| parent.uri().to_string());
+        if request.cut && source_parent.as_deref() == Some(request.destination.as_str()) {
+            skipped += 1;
+            progress.advance(&name, count_gio_path(source, &gio_cancel));
+            continue;
+        }
+        let mut destination_child = destination.child(&name);
+        if destination_child.query_exists(Some(&gio_cancel)) {
+            if !request.cut && source_parent.as_deref() == Some(request.destination.as_str()) {
+                destination_child = remote_copy_destination(&destination, source);
+            } else {
+                match request.policy {
+                    ConflictPolicy::Replace => {
+                        if let Err(error) = delete_gio_tree(&destination_child, &gio_cancel) {
+                            errors.push(error);
+                            continue;
+                        }
+                    }
+                    ConflictPolicy::Skip => {
+                        skipped += 1;
+                        progress.advance(&name, count_gio_path(source, &gio_cancel));
+                        continue;
+                    }
+                    ConflictPolicy::KeepBoth => {
+                        destination_child = remote_copy_destination(&destination, source);
+                    }
+                }
+            }
+        }
+        let result = if request.cut {
+            move_gio_file(
+                source,
+                &destination_child,
+                &cancel,
+                &gio_cancel,
+                &mut progress,
+            )
+        } else {
+            copy_gio_tree(
+                source,
+                &destination_child,
+                &cancel,
+                &gio_cancel,
+                &mut progress,
+            )
+        };
+        match result {
+            Ok(()) => {
+                if request.cut {
+                    moved += 1;
+                } else {
+                    copied += 1;
+                }
+            }
+            Err(error) => {
+                if cancel.load(Ordering::Relaxed) || gio_cancel.is_cancelled() {
+                    cancelled = true;
+                    break;
+                }
+                errors.push(error);
+            }
+        }
+    }
+
+    let _ = sender.send(OperationEvent::Finished {
+        copied,
+        moved,
+        skipped,
+        errors,
+        cancelled,
+    });
 }
 
 fn run_operation(
@@ -2994,6 +3428,40 @@ mod tests {
         assert!(needs_network_mount("smb://server/share"));
         assert!(!needs_network_mount("file:///tmp"));
         assert!(!needs_network_mount("computer:///"));
+    }
+
+    #[test]
+    fn remote_worker_copies_and_tracks_gio_paths() {
+        let root = temp_fixture();
+        let source = root.join("remote-source.txt");
+        let destination = root.join("remote-destination");
+        std::fs::create_dir_all(&destination).unwrap();
+        std::fs::write(&source, "gio").unwrap();
+        let request = RemoteOperationRequest {
+            sources: vec![gio::File::for_path(&source).uri().to_string()],
+            destination: gio::File::for_path(&destination).uri().to_string(),
+            cut: false,
+            policy: ConflictPolicy::KeepBoth,
+        };
+        let (sender, receiver) = std::sync::mpsc::channel();
+        run_remote_operation(
+            request,
+            Arc::new(AtomicBool::new(false)),
+            gio::Cancellable::new(),
+            sender,
+        );
+        let mut copied = 0;
+        for event in receiver {
+            if let OperationEvent::Finished { copied: count, .. } = event {
+                copied = count;
+            }
+        }
+        assert_eq!(copied, 1);
+        assert_eq!(
+            std::fs::read_to_string(destination.join("remote-source.txt")).unwrap(),
+            "gio"
+        );
+        std::fs::remove_dir_all(root).unwrap();
     }
 
     #[test]
