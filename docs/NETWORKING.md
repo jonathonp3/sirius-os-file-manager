@@ -77,6 +77,10 @@ connection types instead of failing after the user has entered credentials.
 
 ## Nextcloud
 
+Vela lists the local sync folders configured by Nextcloud Desktop, and also
+provides a **Connect to Nextcloud** flow for using WebDAV without the desktop
+client.
+
 The first Nextcloud implementation should be a **WebDAV remote location**:
 
 ```text

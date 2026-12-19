@@ -34,6 +34,7 @@ mod labels;
 use labels::{Labels, parse_label_text};
 mod connections;
 mod index;
+mod nextcloud;
 mod settings;
 use connections::ConnectionStore;
 use settings::Settings;
@@ -116,13 +117,6 @@ struct BrowserTab {
     title: String,
     history: Vec<String>,
     history_index: usize,
-}
-
-#[derive(Clone, Copy)]
-enum NewDocumentKind {
-    Text,
-    Markdown,
-    Odt,
 }
 
 #[derive(Clone, Copy)]
@@ -327,6 +321,7 @@ fn build_ui(application: &adw::Application) {
     file_menu.append(Some("Delete Permanently"), Some("win.delete-permanently"));
     file_menu.append(Some("Copy Path"), Some("win.copy-path"));
     file_menu.append(Some("Connect to Server…"), Some("win.connect-server"));
+    file_menu.append(Some("Connect to Nextcloud…"), Some("win.connect-nextcloud"));
     file_menu.append(Some("Settings…"), Some("win.settings"));
     file_menu.append(Some("About Vela"), Some("win.about"));
     let file_menu_button = gtk::MenuButton::new();
@@ -682,7 +677,10 @@ fn build_ui(application: &adw::Application) {
         state.copy_selected_paths()
     });
     add_state_action(&window, "connect-server", &state, |state| {
-        state.connect_to_server_dialog()
+        state.connect_to_server_dialog(0)
+    });
+    add_state_action(&window, "connect-nextcloud", &state, |state| {
+        state.connect_to_server_dialog(6)
     });
     add_state_action(&window, "settings", &state, |state| state.show_settings());
     add_state_action(&window, "about", &state, |state| state.show_about());
@@ -1628,7 +1626,7 @@ impl AppState {
         about.present();
     }
 
-    fn connect_to_server_dialog(self: &Rc<Self>) {
+    fn connect_to_server_dialog(self: &Rc<Self>, initial_scheme: u32) {
         let dialog = adw::MessageDialog::new(
             Some(&self.window),
             Some("Connect to Server"),
@@ -1641,7 +1639,9 @@ impl AppState {
             "WebDAV",
             "WebDAV (TLS)",
             "NFS",
+            "Nextcloud",
         ]);
+        scheme.set_selected(initial_scheme);
         let server = gtk::Entry::new();
         server.set_placeholder_text(Some("IP address or hostname, e.g. 192.168.1.20"));
         server.set_activates_default(true);
@@ -1688,25 +1688,41 @@ impl AppState {
                     if server_text.is_empty() {
                         state.status.set_text("Enter a server or IP address");
                     } else {
-                        let scheme = match scheme.selected() {
+                        let selected_scheme = scheme.selected();
+                        let username_text = username.text().trim().to_string();
+                        let port_text = port.text().trim().to_string();
+                        let path_text = path.text().trim().to_string();
+                        let selected_scheme = match selected_scheme {
                             0 => "sftp",
                             1 => "smb",
                             2 => "ftp",
                             3 => "dav",
                             4 => "davs",
                             5 => "nfs",
+                            6 => "nextcloud",
                             _ => "sftp",
                         };
-                        let username_text = username.text().trim().to_string();
-                        let port_text = port.text().trim().to_string();
-                        let path_text = path.text().trim().to_string();
-                        let uri = build_connection_uri(
-                            scheme,
-                            &server_text,
-                            &username_text,
-                            &port_text,
-                            &path_text,
-                        );
+                        if selected_scheme == "nextcloud" && username_text.is_empty() {
+                            state.status.set_text("Enter a Nextcloud username or email");
+                            dialog.close();
+                            return;
+                        }
+                        let uri = if selected_scheme == "nextcloud" {
+                            build_nextcloud_uri(
+                                &server_text,
+                                &username_text,
+                                &port_text,
+                                &path_text,
+                            )
+                        } else {
+                            build_connection_uri(
+                                selected_scheme,
+                                &server_text,
+                                &username_text,
+                                &port_text,
+                                &path_text,
+                            )
+                        };
                         let save_label = save_connection.is_active().then(|| {
                             let name = name_entry.text().trim().to_string();
                             if !name.is_empty() {
@@ -2399,7 +2415,7 @@ impl AppState {
         dialog.present();
     }
 
-    fn new_document(self: &Rc<Self>, kind: NewDocumentKind) {
+    fn new_document_from_template(self: &Rc<Self>, template: PathBuf) {
         let Some(folder) = self
             .current_file
             .borrow()
@@ -2410,26 +2426,21 @@ impl AppState {
                 .set_text("New documents are available for local folders only");
             return;
         };
-        let extension = match kind {
-            NewDocumentKind::Text => ".txt",
-            NewDocumentKind::Markdown => ".md",
-            NewDocumentKind::Odt => ".odt",
-        };
-        let path = unique_archive_path(&folder, "Untitled", extension);
-        let result = match kind {
-            NewDocumentKind::Text | NewDocumentKind::Markdown => std::fs::File::create(&path)
-                .map(|_| ())
-                .map_err(|error| error.to_string()),
-            NewDocumentKind::Odt => create_empty_odt(&path),
-        };
-        match result {
-            Ok(()) => {
-                self.push_undo(UndoEntry::NewFile { path: path.clone() });
-                self.pending_selection.replace(Some(path.clone()));
+        let destination = unique_template_destination(&folder, &template);
+        match std::fs::copy(&template, &destination) {
+            Ok(_) => {
+                if let Ok(metadata) = std::fs::metadata(&template) {
+                    let _ = std::fs::set_permissions(&destination, metadata.permissions());
+                }
+                self.push_undo(UndoEntry::NewFile {
+                    path: destination.clone(),
+                });
+                self.pending_selection.replace(Some(destination.clone()));
                 self.reload_current();
                 self.status.set_text(&format!(
                     "Created {}",
-                    path.file_name()
+                    destination
+                        .file_name()
                         .map(|name| name.to_string_lossy().to_string())
                         .unwrap_or_else(|| "document".to_string())
                 ));
@@ -2464,24 +2475,29 @@ impl AppState {
         new_document_label.set_margin_bottom(2);
         new_document_label.set_margin_start(10);
         menu.append(&new_document_label);
-        menu.append(&context_menu_button(
-            "Text File (.txt)",
-            weak.clone(),
-            &popover,
-            |state| state.new_document(NewDocumentKind::Text),
-        ));
-        menu.append(&context_menu_button(
-            "Markdown File (.md)",
-            weak.clone(),
-            &popover,
-            |state| state.new_document(NewDocumentKind::Markdown),
-        ));
-        menu.append(&context_menu_button(
-            "ODT Document (.odt)",
-            weak.clone(),
-            &popover,
-            |state| state.new_document(NewDocumentKind::Odt),
-        ));
+        let templates = template_files();
+        if templates.is_empty() {
+            let empty = gtk::Label::new(Some("No templates in ~/Templates"));
+            empty.set_xalign(0.0);
+            empty.add_css_class("dim-label");
+            empty.set_margin_start(10);
+            empty.set_margin_bottom(2);
+            menu.append(&empty);
+        } else {
+            for template in templates {
+                let label = template
+                    .file_name()
+                    .map(|name| name.to_string_lossy().to_string())
+                    .unwrap_or_else(|| "Template".to_string());
+                let template_for_action = template.clone();
+                menu.append(&context_menu_button(
+                    &label,
+                    weak.clone(),
+                    &popover,
+                    move |state| state.new_document_from_template(template_for_action.clone()),
+                ));
+            }
+        }
         menu.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
         menu.append(&context_menu_button(
             "Open With…",
@@ -3664,77 +3680,53 @@ fn archive_name_base(input: &str, extension: &str) -> String {
     }
 }
 
-fn create_empty_odt(path: &std::path::Path) -> Result<(), String> {
-    let timestamp = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|duration| duration.as_nanos())
-        .unwrap_or(0);
-    let directory =
-        std::env::temp_dir().join(format!("vela-odt-{}-{timestamp}", std::process::id()));
-    std::fs::create_dir_all(directory.join("META-INF"))
-        .map_err(|error| format!("Could not create ODT workspace: {error}"))?;
-    std::fs::write(
-        directory.join("mimetype"),
-        "application/vnd.oasis.opendocument.text",
-    )
-    .map_err(|error| format!("Could not write ODT mimetype: {error}"))?;
-    std::fs::write(
-        directory.join("META-INF/manifest.xml"),
-        r#"<?xml version="1.0" encoding="UTF-8"?>
-<manifest:manifest xmlns:manifest="urn:oasis:names:tc:opendocument:xmlns:manifest:1.0" manifest:version="1.3">
-  <manifest:file-entry manifest:full-path="/" manifest:media-type="application/vnd.oasis.opendocument.text"/>
-  <manifest:file-entry manifest:full-path="content.xml" manifest:media-type="text/xml"/>
-  <manifest:file-entry manifest:full-path="styles.xml" manifest:media-type="text/xml"/>
-</manifest:manifest>
-"#,
-    )
-    .map_err(|error| format!("Could not write ODT manifest: {error}"))?;
-    std::fs::write(
-        directory.join("content.xml"),
-        r#"<?xml version="1.0" encoding="UTF-8"?>
-<office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" office:version="1.3">
-  <office:body><office:text></office:text></office:body>
-</office:document-content>
-"#,
-    )
-    .map_err(|error| format!("Could not write ODT content: {error}"))?;
-    std::fs::write(
-        directory.join("styles.xml"),
-        r#"<?xml version="1.0" encoding="UTF-8"?>
-<office:document-styles xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" office:version="1.3"/>
-"#,
-    )
-    .map_err(|error| format!("Could not write ODT styles: {error}"))?;
-
-    let first = std::process::Command::new("zip")
-        .arg("-0")
-        .arg("-q")
-        .arg(path)
-        .arg("mimetype")
-        .current_dir(&directory)
-        .status()
-        .map_err(|error| format!("Could not run zip: {error}"))?;
-    let rest = if first.success() {
-        std::process::Command::new("zip")
-            .arg("-q")
-            .arg("-r")
-            .arg(path)
-            .arg("META-INF")
-            .arg("content.xml")
-            .arg("styles.xml")
-            .current_dir(&directory)
-            .status()
-            .map_err(|error| format!("Could not run zip: {error}"))?
-    } else {
-        first
+fn template_files() -> Vec<PathBuf> {
+    let Some(directory) = glib::user_special_dir(glib::UserDirectory::Templates) else {
+        return Vec::new();
     };
-    let _ = std::fs::remove_dir_all(&directory);
-    if rest.success() {
-        Ok(())
-    } else {
-        let _ = std::fs::remove_file(path);
-        Err("zip could not create the ODT document".to_string())
+    let Ok(entries) = std::fs::read_dir(directory) else {
+        return Vec::new();
+    };
+    let mut templates: Vec<PathBuf> = entries
+        .filter_map(Result::ok)
+        .map(|entry| entry.path())
+        .filter(|path| {
+            path.is_file()
+                && path
+                    .file_name()
+                    .map(|name| !name.to_string_lossy().starts_with('.'))
+                    .unwrap_or(false)
+        })
+        .collect();
+    templates.sort_by_key(|path| {
+        path.file_name()
+            .map(|name| name.to_string_lossy().to_lowercase())
+            .unwrap_or_default()
+    });
+    templates
+}
+
+fn unique_template_destination(folder: &std::path::Path, template: &std::path::Path) -> PathBuf {
+    let name = template.file_name().unwrap_or_default();
+    let candidate = folder.join(name);
+    if !candidate.exists() {
+        return candidate;
     }
+    let stem = template
+        .file_stem()
+        .map(|stem| stem.to_string_lossy().to_string())
+        .unwrap_or_else(|| "Document".to_string());
+    let extension = template
+        .extension()
+        .map(|extension| format!(".{}", extension.to_string_lossy()))
+        .unwrap_or_default();
+    for index in 1.. {
+        let candidate = folder.join(format!("{stem} ({index}){extension}"));
+        if !candidate.exists() {
+            return candidate;
+        }
+    }
+    unreachable!()
 }
 
 fn unique_archive_path(directory: &std::path::Path, base: &str, extension: &str) -> PathBuf {
@@ -4204,6 +4196,36 @@ fn build_connection_uri(
     }
 }
 
+fn build_nextcloud_uri(server: &str, username: &str, port: &str, subpath: &str) -> String {
+    let server = server.trim();
+    let (webdav_scheme, rest) = if let Some(rest) = server.strip_prefix("https://") {
+        ("davs", rest)
+    } else if let Some(rest) = server.strip_prefix("http://") {
+        ("dav", rest)
+    } else {
+        ("davs", server)
+    };
+    let (host, base_path) = match rest.find('/') {
+        Some(index) => (&rest[..index], &rest[index..]),
+        None => (rest, ""),
+    };
+    let mut authority = format!("{username}@{host}");
+    if !port.trim().is_empty() {
+        authority.push(':');
+        authority.push_str(port.trim());
+    }
+    let base_path = base_path.trim_end_matches('/');
+    let escaped_user = glib::uri_escape_string(username, Some(""), true);
+    let mut uri =
+        format!("{webdav_scheme}://{authority}{base_path}/remote.php/dav/files/{escaped_user}/");
+    let subpath = subpath.trim().trim_start_matches('/');
+    if !subpath.is_empty() {
+        uri.push_str(&glib::uri_escape_string(subpath, Some("/"), true));
+        uri.push('/');
+    }
+    uri
+}
+
 fn needs_network_mount(uri: &str) -> bool {
     let scheme = uri.split("://").next().unwrap_or_default();
     matches!(
@@ -4297,6 +4319,13 @@ fn build_places() -> Vec<Place> {
         "network-workgroup-symbolic",
         gio::File::for_uri("network:///"),
     ));
+    for folder in nextcloud::sync_folders() {
+        places.push(place(
+            &folder.label,
+            "folder-remote-symbolic",
+            gio::File::for_path(folder.path),
+        ));
+    }
     places.push(place(
         "Trash",
         "user-trash-symbolic",
@@ -5122,22 +5151,15 @@ mod tests {
     }
 
     #[test]
-    fn creates_a_minimal_odt_archive() {
-        let root = temp_fixture();
-        let path = root.join("Untitled.odt");
-        create_empty_odt(&path).unwrap();
-        assert!(path.metadata().unwrap().len() > 0);
-        let output = std::process::Command::new("unzip")
-            .arg("-l")
-            .arg(&path)
-            .output()
-            .unwrap();
-        assert!(output.status.success());
-        let listing = String::from_utf8_lossy(&output.stdout);
-        assert!(listing.contains("mimetype"));
-        assert!(listing.contains("content.xml"));
-        assert!(listing.contains("META-INF/manifest.xml"));
-        std::fs::remove_dir_all(root).unwrap();
+    fn nextcloud_fields_build_webdav_uris() {
+        assert_eq!(
+            build_nextcloud_uri("https://cloud.example.test", "jonathon", "", ""),
+            "davs://jonathon@cloud.example.test/remote.php/dav/files/jonathon/"
+        );
+        assert_eq!(
+            build_nextcloud_uri("cloud.example.test/nextcloud", "jonathon", "", "Docs"),
+            "davs://jonathon@cloud.example.test/nextcloud/remote.php/dav/files/jonathon/Docs/"
+        );
     }
 
     #[test]

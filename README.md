@@ -27,7 +27,7 @@ Early development. The initial 0.1 foundation currently provides:
 - Dense icon grid with 64px icons at the default zoom, about 19 folders across on a full-size screen
 - Icon-view zoom: `Ctrl+-` smaller, `Ctrl+=` larger, `Ctrl+0` reset
 - Persistent scrollbars in the sidebar and main file/search views
-- Empty-space right-click menu: New Folder, new .txt/.md/.odt documents, Open With, Open in Console, Paste, and Select All
+- Empty-space right-click menu: New Folder, New Document templates from ~/Templates, Open With, Open in Console, Paste, and Select All
 - Empty-space left-click clears the current file selection
 - Ctrl+Z undo for local copy, move, rename, new-folder, new-document, and compress operations
 - Settings window for persisted hidden-file, folder-first, icon-view, and search-index defaults
@@ -36,7 +36,9 @@ Early development. The initial 0.1 foundation currently provides:
 - Folder-first sorting option, hidden-file toggle, short timestamps, file type/size details
 - Double-click opens folders in Vela and files in the default application
 - Home, common XDG folders, Other Locations, Network, and Trash sidebar shortcuts
-- Connect to Server with protocol, server/IP, username, port, and path fields for SFTP, SMB/CIFS, FTP, WebDAV/WebDAVS, and NFS
+- Connect to Server with protocol, server/IP, username, port, and path fields for SFTP, SMB/CIFS, FTP, WebDAV/WebDAVS, NFS, and Nextcloud
+- Nextcloud Desktop sync folders listed in the sidebar
+- Connect to Nextcloud over WebDAV with a username and app password without the desktop client
 - Native GVfs credential prompts for network mounts
 - Optional saved connections in the sidebar; labels and URIs are stored without passwords
 - Remote copy/move between local and GVfs locations, including SFTP upload/download

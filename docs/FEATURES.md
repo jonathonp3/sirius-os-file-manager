@@ -172,12 +172,12 @@ result model, and integration plan.
 
 ## Nextcloud
 
-- [ ] Connect to a Nextcloud server without desktop sync
+- [x] Connect to a Nextcloud server without desktop sync
 - [ ] Show the connection in the sidebar as a remote location
 - [ ] Browse, download, upload, and basic remote file management (WebDAV first)
 - [ ] Mark remote files and explain network/offline requirements
 - [ ] Store credentials in the desktop secret service
-- [ ] Treat locally synced Nextcloud folders as ordinary local folders
+- [x] Treat locally synced Nextcloud folders as ordinary local folders and list them in the sidebar
 - [ ] Optional application-password/login-flow support later
 
 ## Explicit non-goals for the first release
