@@ -11,14 +11,16 @@ foundation.
 - [ ] Simple default interface with location bar, sidebar, and uncluttered file view
 - [ ] Breadcrumb location bar plus editable/URI location entry
 - [x] Back, forward, up, and reload
-- [ ] Tabs, new tab, close tab, and move tab
+- [x] Tabs, new tab, and close tab
+- [ ] Move tab
 - [ ] Open in new tab/window
 - [ ] Keyboard-first navigation and focus order
 - [ ] Clear empty-folder, loading, permission-denied, and offline states
 
 ### Views and sidebar
 
-- [ ] Icon view with adjustable icon sizes
+- [x] Icon view
+- [ ] Adjustable icon sizes
 - [ ] Detailed list view with sortable columns
 - [ ] Sorting by name, type, size, modified time, and permissions
 - [x] Sort folders before files by default, with an optional toggle

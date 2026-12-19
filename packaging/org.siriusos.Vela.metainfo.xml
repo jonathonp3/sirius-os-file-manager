@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>org.siriusos.Vela</id>
+  <metadata_license>MIT</metadata_license>
+  <project_license>MIT</project_license>
+  <name>Vela</name>
+  <summary>Native file manager for Sirius OS</summary>
+  <developer id="org.siriusos">
+    <name>Sirius OS</name>
+  </developer>
+  <description>
+    <p>Vela is the native file manager for Sirius OS. It is a Rust GTK4 and libadwaita application with async GVfs browsing, tabs, list and icon views, recursive content search, labels, queued file operations, and network-location support through GIO.</p>
+  </description>
+  <launchable type="desktop-id">org.siriusos.Vela.desktop</launchable>
+  <provides>
+    <binary>vela</binary>
+  </provides>
+  <categories>
+    <category>Utility</category>
+    <category>FileManager</category>
+  </categories>
+  <url type="homepage">https://github.com/jonathonp3/sirius-os-file-manager</url>
+  <releases>
+    <release version="0.1.0" date="2026-12-19">
+      <description><p>Initial AppImage release with native GTK4 browsing, tabs, list/icon views, GVfs navigation, local file actions, queued copy/move operations, content search, labels, PDF/office match navigation, and remote search opt-in.</p></description>
+    </release>
+  </releases>
+  <content_rating type="oars-1.1"/>
+</component>

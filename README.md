@@ -18,6 +18,9 @@ Early development. The initial 0.1 foundation currently provides:
 
 - Native GTK4/libadwaita window with sidebar and editable location bar
 - Async GIO/GVfs directory loading with back, forward, up, and reload
+- Tabs with per-tab navigate history, tab strip, New Tab (Ctrl+T), and Close Tab (Ctrl+W)
+- Detailed list and icon views sharing the same file model and multi-selection
+- AppImage packaging and GitHub latest-release workflow for Gearlever
 - Folder-first sorting option, hidden-file toggle, short timestamps, file type/size details
 - Double-click opens folders in Vela and files in the default application
 - Home, common XDG folders, and Trash sidebar shortcuts
@@ -37,8 +40,7 @@ Early development. The initial 0.1 foundation currently provides:
 - Optional Vela-managed SQLite FTS5 index for whole-word content searches
 - Text/Markdown/HTML plus PDF, ODT, DOCX, XLSX, and legacy DOC extraction
 
-Tabs, icon view, drag and drop, device mounts, and full network operations
-are still planned.
+Drag and drop, device mounts, and full network operations are still planned.
 
 ## Product goals
 
@@ -180,6 +182,17 @@ reimplement remote protocols.
 ## License
 
 MIT. See [LICENSE](LICENSE).
+
+## Install
+
+Download the latest AppImage from:
+
+```text
+https://github.com/jonathonp3/sirius-os-file-manager/releases/tag/latest
+```
+
+Gearlever can manage updates using the release's `.zsync` file. Each release
+publishes `Vela-<version>.AppImage`, its `.zsync`, and a SHA-256 checksum.
 
 ## Build
 

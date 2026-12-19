@@ -82,6 +82,14 @@ enum OperationEvent {
     },
 }
 
+#[derive(Clone)]
+struct BrowserTab {
+    uri: String,
+    title: String,
+    history: Vec<String>,
+    history_index: usize,
+}
+
 struct AppState {
     window: adw::ApplicationWindow,
     header_title: gtk::Label,
@@ -93,6 +101,7 @@ struct AppState {
     store: gio::ListStore,
     file_selection: gtk::MultiSelection,
     file_list_view: gtk::ListView,
+    file_view_stack: gtk::Stack,
     current_file: RefCell<Option<gio::File>>,
     pending_selection: RefCell<Option<PathBuf>>,
     history: RefCell<Vec<String>>,
@@ -131,6 +140,9 @@ struct AppState {
     operation_label: gtk::Label,
     operation_progress: gtk::ProgressBar,
     operation_cancel_button: gtk::Button,
+    tabs: RefCell<Vec<BrowserTab>>,
+    active_tab: Cell<usize>,
+    tab_bar: gtk::Box,
     search_rx: RefCell<Option<Receiver<SearchEvent>>>,
     search_cancel: RefCell<Option<Arc<AtomicBool>>>,
 }
@@ -183,6 +195,8 @@ fn build_ui(application: &adw::Application) {
     options_box.set_margin_end(10);
     options_box.append(&hidden_toggle);
     options_box.append(&folders_toggle);
+    let icons_toggle = gtk::CheckButton::with_label("Icon view");
+    options_box.append(&icons_toggle);
     let labels_button = gtk::Button::with_label("Labels…");
     labels_button.set_tooltip_text(Some("Edit labels for the selected item"));
     options_box.append(&labels_button);
@@ -195,6 +209,8 @@ fn build_ui(application: &adw::Application) {
     header.pack_end(&options_button);
 
     let file_menu = gio::Menu::new();
+    file_menu.append(Some("New Tab"), Some("win.new-tab"));
+    file_menu.append(Some("Close Tab"), Some("win.close-tab"));
     file_menu.append(Some("New Folder"), Some("win.new-folder"));
     file_menu.append(Some("Rename…"), Some("win.rename"));
     file_menu.append(Some("Copy"), Some("win.copy"));
@@ -271,6 +287,23 @@ fn build_ui(application: &adw::Application) {
     list_scroll.set_child(Some(&list_view));
     list_scroll.set_hexpand(true);
     list_scroll.set_vexpand(true);
+    let grid_view = gtk::GridView::new(Some(selection.clone()), Some(icon_grid_factory()));
+    grid_view.set_single_click_activate(false);
+    grid_view.set_min_columns(2);
+    grid_view.set_max_columns(6);
+    grid_view.set_hexpand(true);
+    grid_view.set_vexpand(true);
+    let grid_scroll = gtk::ScrolledWindow::new();
+    grid_scroll.set_policy(gtk::PolicyType::Automatic, gtk::PolicyType::Automatic);
+    grid_scroll.set_child(Some(&grid_view));
+    grid_scroll.set_hexpand(true);
+    grid_scroll.set_vexpand(true);
+    let file_view_stack = gtk::Stack::new();
+    file_view_stack.add_named(&list_scroll, Some("list"));
+    file_view_stack.add_named(&grid_scroll, Some("grid"));
+    file_view_stack.set_visible_child_name("list");
+    file_view_stack.set_hexpand(true);
+    file_view_stack.set_vexpand(true);
 
     let search_store = gio::ListStore::new::<BoxedAnyObject>();
     let search_selection = gtk::SingleSelection::new(Some(search_store.clone()));
@@ -379,7 +412,7 @@ fn build_ui(application: &adw::Application) {
     search_page.append(&search_scroll);
 
     let stack = gtk::Stack::new();
-    stack.add_named(&list_scroll, Some("files"));
+    stack.add_named(&file_view_stack, Some("files"));
     stack.add_named(&search_page, Some("search"));
     stack.set_visible_child_name("files");
     stack.set_hexpand(true);
@@ -392,6 +425,16 @@ fn build_ui(application: &adw::Application) {
     paned.set_resize_start_child(false);
     paned.set_shrink_start_child(false);
     paned.set_vexpand(true);
+
+    let tab_bar = gtk::Box::new(gtk::Orientation::Horizontal, 2);
+    tab_bar.set_margin_top(4);
+    tab_bar.set_margin_bottom(4);
+    tab_bar.set_margin_start(8);
+    tab_bar.set_margin_end(8);
+    let tab_scroll = gtk::ScrolledWindow::new();
+    tab_scroll.set_policy(gtk::PolicyType::Automatic, gtk::PolicyType::Never);
+    tab_scroll.set_child(Some(&tab_bar));
+    tab_scroll.set_size_request(-1, 38);
 
     let status = gtk::Label::new(Some("Ready"));
     status.set_xalign(0.0);
@@ -423,6 +466,7 @@ fn build_ui(application: &adw::Application) {
     operation_revealer.set_child(Some(&operation_row));
 
     let content = gtk::Box::new(gtk::Orientation::Vertical, 0);
+    content.append(&tab_scroll);
     content.append(&location_box);
     content.append(&paned);
     content.append(&operation_revealer);
@@ -433,6 +477,13 @@ fn build_ui(application: &adw::Application) {
     toolbar.set_content(Some(&content));
     window.set_content(Some(&toolbar));
 
+    let home_file = gio::File::for_path(glib::home_dir());
+    let initial_tabs = vec![BrowserTab {
+        uri: home_file.uri().to_string(),
+        title: "Home".to_string(),
+        history: Vec::new(),
+        history_index: 0,
+    }];
     let state = Rc::new(AppState {
         window: window.clone(),
         header_title: header_title.clone(),
@@ -444,6 +495,7 @@ fn build_ui(application: &adw::Application) {
         store,
         file_selection: selection.clone(),
         file_list_view: list_view.clone(),
+        file_view_stack: file_view_stack.clone(),
         current_file: RefCell::new(None),
         pending_selection: RefCell::new(None),
         history: RefCell::new(Vec::new()),
@@ -482,10 +534,17 @@ fn build_ui(application: &adw::Application) {
         operation_label,
         operation_progress,
         operation_cancel_button: operation_cancel_button.clone(),
+        tabs: RefCell::new(initial_tabs),
+        active_tab: Cell::new(0),
+        tab_bar: tab_bar.clone(),
         search_rx: RefCell::new(None),
         search_cancel: RefCell::new(None),
     });
 
+    add_state_action(&window, "new-tab", &state, |state| state.new_tab());
+    add_state_action(&window, "close-tab", &state, |state| {
+        state.close_tab(state.active_tab.get())
+    });
     add_state_action(&window, "new-folder", &state, |state| state.new_folder());
     add_state_action(&window, "rename", &state, |state| state.rename_selected());
     add_state_action(&window, "copy", &state, |state| {
@@ -502,6 +561,8 @@ fn build_ui(application: &adw::Application) {
     add_state_action(&window, "copy-path", &state, |state| {
         state.copy_selected_paths()
     });
+    application.set_accels_for_action("win.new-tab", &["<Control>t"]);
+    application.set_accels_for_action("win.close-tab", &["<Control>w"]);
     application.set_accels_for_action("win.new-folder", &["<Control><Shift>n"]);
     application.set_accels_for_action("win.rename", &["F2"]);
     application.set_accels_for_action("win.copy", &["<Control>c"]);
@@ -511,6 +572,14 @@ fn build_ui(application: &adw::Application) {
     application.set_accels_for_action("win.delete-permanently", &["<Shift>Delete"]);
     application.set_accels_for_action("win.copy-path", &["<Control><Shift>c"]);
 
+    let weak = Rc::downgrade(&state);
+    icons_toggle.connect_toggled(move |button| {
+        if let Some(state) = weak.upgrade() {
+            state
+                .file_view_stack
+                .set_visible_child_name(if button.is_active() { "grid" } else { "list" });
+        }
+    });
     let weak = Rc::downgrade(&state);
     labels_button.connect_clicked(move |_| {
         if let Some(state) = weak.upgrade() {
@@ -592,6 +661,17 @@ fn build_ui(application: &adw::Application) {
     });
     let weak = Rc::downgrade(&state);
     list_view.connect_activate(move |_, position| {
+        if let Some(state) = weak.upgrade() {
+            if let Some(object) = state.store.item(position) {
+                if let Some(entry) = object.downcast::<BoxedAnyObject>().ok() {
+                    let entry = entry.borrow::<FileEntry>().clone();
+                    state.open_entry(entry);
+                }
+            }
+        }
+    });
+    let weak = Rc::downgrade(&state);
+    grid_view.connect_activate(move |_, position| {
         if let Some(state) = weak.upgrade() {
             if let Some(object) = state.store.item(position) {
                 if let Some(entry) = object.downcast::<BoxedAnyObject>().ok() {
@@ -848,6 +928,147 @@ impl AppState {
         });
     }
 
+    fn sync_active_tab(&self) {
+        let Some(file) = self.current_file.borrow().clone() else {
+            return;
+        };
+        let uri = file.uri().to_string();
+        let title = self.header_title.text().to_string();
+        let history = self.history.borrow().clone();
+        let history_index = self.history_index.get();
+        let mut tabs = self.tabs.borrow_mut();
+        if tabs.is_empty() {
+            tabs.push(BrowserTab {
+                uri: uri.clone(),
+                title: title.clone(),
+                history: history.clone(),
+                history_index,
+            });
+            self.active_tab.set(0);
+        }
+        let index = self.active_tab.get().min(tabs.len().saturating_sub(1));
+        self.active_tab.set(index);
+        let tab = &mut tabs[index];
+        tab.uri = uri;
+        tab.title = title;
+        tab.history = history;
+        tab.history_index = history_index;
+    }
+
+    fn refresh_tab_bar(self: &Rc<Self>) {
+        while let Some(child) = self.tab_bar.first_child() {
+            self.tab_bar.remove(&child);
+        }
+        let tabs = self.tabs.borrow().clone();
+        let active = self.active_tab.get();
+        for (index, tab) in tabs.iter().enumerate() {
+            let tab_button = gtk::ToggleButton::with_label(&tab.title);
+            tab_button.add_css_class("flat");
+            tab_button.set_active(index == active);
+            tab_button.set_tooltip_text(Some(&tab.uri));
+            let weak = Rc::downgrade(self);
+            tab_button.connect_clicked(move |_| {
+                if let Some(state) = weak.upgrade() {
+                    state.activate_tab(index);
+                }
+            });
+            let close_button = gtk::Button::from_icon_name("window-close-symbolic");
+            close_button.add_css_class("flat");
+            close_button.set_tooltip_text(Some("Close tab"));
+            let weak = Rc::downgrade(self);
+            close_button.connect_clicked(move |_| {
+                if let Some(state) = weak.upgrade() {
+                    state.close_tab(index);
+                }
+            });
+            let slot = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+            slot.add_css_class("linked");
+            slot.append(&tab_button);
+            slot.append(&close_button);
+            self.tab_bar.append(&slot);
+        }
+        let new_button = gtk::Button::from_icon_name("list-add-symbolic");
+        new_button.add_css_class("flat");
+        new_button.set_tooltip_text(Some("New tab"));
+        let weak = Rc::downgrade(self);
+        new_button.connect_clicked(move |_| {
+            if let Some(state) = weak.upgrade() {
+                state.new_tab();
+            }
+        });
+        self.tab_bar.append(&new_button);
+    }
+
+    fn activate_tab(self: &Rc<Self>, index: usize) {
+        if index >= self.tabs.borrow().len() {
+            return;
+        }
+        if index == self.active_tab.get() {
+            self.refresh_tab_bar();
+            return;
+        }
+        self.sync_active_tab();
+        self.active_tab.set(index);
+        let tab = self.tabs.borrow()[index].clone();
+        *self.history.borrow_mut() = tab.history;
+        self.history_index.set(tab.history_index);
+        let file = gio::File::for_uri(&tab.uri);
+        self.navigate_to(file, false);
+    }
+
+    fn new_tab(self: &Rc<Self>) {
+        self.sync_active_tab();
+        let uri = self
+            .current_file
+            .borrow()
+            .as_ref()
+            .map(|file| file.uri().to_string())
+            .unwrap_or_else(|| gio::File::for_path(glib::home_dir()).uri().to_string());
+        let title = self.header_title.text().to_string();
+        let mut tabs = self.tabs.borrow_mut();
+        tabs.push(BrowserTab {
+            uri: uri.clone(),
+            title,
+            history: vec![uri.clone()],
+            history_index: 0,
+        });
+        let index = tabs.len() - 1;
+        drop(tabs);
+        self.active_tab.set(index);
+        *self.history.borrow_mut() = vec![uri.clone()];
+        self.history_index.set(0);
+        let file = gio::File::for_uri(&uri);
+        self.navigate_to(file, false);
+    }
+
+    fn close_tab(self: &Rc<Self>, index: usize) {
+        let tabs_len = self.tabs.borrow().len();
+        if index >= tabs_len {
+            return;
+        }
+        if tabs_len <= 1 {
+            self.status.set_text("Cannot close the last tab");
+            return;
+        }
+        let active = self.active_tab.get();
+        self.sync_active_tab();
+        self.tabs.borrow_mut().remove(index);
+        if index < active {
+            self.active_tab.set(active - 1);
+            self.refresh_tab_bar();
+        } else if index == active {
+            let new_active = active.min(tabs_len - 2);
+            self.active_tab.set(new_active);
+            let tab = self.tabs.borrow()[new_active].clone();
+            *self.history.borrow_mut() = tab.history;
+            self.history_index.set(tab.history_index);
+            let file = gio::File::for_uri(&tab.uri);
+            self.navigate_to(file, false);
+        } else {
+            self.refresh_tab_bar();
+        }
+    }
+
     fn navigate_from_text(self: &Rc<Self>, text: &str) {
         let Some(file) = file_from_text(text) else {
             self.status.set_text("Enter a path or URI");
@@ -911,7 +1132,7 @@ impl AppState {
         }
     }
 
-    fn update_location(&self, file: &gio::File) {
+    fn update_location(self: &Rc<Self>, file: &gio::File) {
         let uri = file.uri().to_string();
         let display = file
             .path()
@@ -933,6 +1154,9 @@ impl AppState {
         let index = self.history_index.get();
         self.back_button.set_sensitive(index > 0);
         self.forward_button.set_sensitive(index + 1 < history.len());
+        drop(history);
+        self.sync_active_tab();
+        self.refresh_tab_bar();
     }
 
     fn load_directory(self: &Rc<Self>, file: gio::File) {
@@ -1847,6 +2071,73 @@ fn file_list_factory() -> gtk::SignalListItemFactory {
         }
         name.set_text(&entry.name);
         detail.set_text(&entry.detail);
+    });
+    factory
+}
+
+fn icon_grid_factory() -> gtk::SignalListItemFactory {
+    let factory = gtk::SignalListItemFactory::new();
+    factory.connect_setup(|_, list_item| {
+        let Some(list_item) = list_item.downcast_ref::<gtk::ListItem>() else {
+            return;
+        };
+        let row = gtk::Box::new(gtk::Orientation::Vertical, 4);
+        row.set_margin_top(8);
+        row.set_margin_bottom(8);
+        row.set_margin_start(8);
+        row.set_margin_end(8);
+        row.set_halign(gtk::Align::Center);
+        let icon = gtk::Image::new();
+        icon.set_pixel_size(64);
+        icon.set_halign(gtk::Align::Center);
+        let name = gtk::Label::new(None);
+        name.set_xalign(0.5);
+        name.set_justify(gtk::Justification::Center);
+        name.set_ellipsize(gtk::pango::EllipsizeMode::Middle);
+        name.set_max_width_chars(24);
+        row.append(&icon);
+        row.append(&name);
+        list_item.set_child(Some(&row));
+        list_item.set_activatable(true);
+    });
+    factory.connect_bind(|_, list_item| {
+        let Some(list_item) = list_item.downcast_ref::<gtk::ListItem>() else {
+            return;
+        };
+        let Some(item) = list_item.item() else {
+            return;
+        };
+        let Some(object) = item.downcast::<BoxedAnyObject>().ok() else {
+            return;
+        };
+        let entry = object.borrow::<FileEntry>();
+        let Some(row) = list_item
+            .child()
+            .and_then(|child| child.downcast::<gtk::Box>().ok())
+        else {
+            return;
+        };
+        let Some(icon) = row
+            .first_child()
+            .and_then(|child| child.downcast::<gtk::Image>().ok())
+        else {
+            return;
+        };
+        let Some(name) = row
+            .last_child()
+            .and_then(|child| child.downcast::<gtk::Label>().ok())
+        else {
+            return;
+        };
+        if let Some(entry_icon) = entry.icon.as_ref() {
+            icon.set_from_gicon(entry_icon);
+        } else if entry.is_dir {
+            icon.set_icon_name(Some("folder-symbolic"));
+        } else {
+            icon.set_icon_name(Some("text-x-generic-symbolic"));
+        }
+        name.set_text(&entry.name);
+        row.set_tooltip_text(Some(&entry.detail));
     });
     factory
 }

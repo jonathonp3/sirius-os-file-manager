@@ -1,0 +1,13 @@
+[Desktop Entry]
+Type=Application
+Name=Vela
+GenericName=File Manager
+Comment=Native file manager for Sirius OS
+Exec=vela %U
+Icon=org.siriusos.Vela
+Terminal=false
+StartupNotify=true
+StartupWMClass=org.siriusos.Vela
+Categories=System;FileManager;FileTools;GTK;
+MimeType=inode/directory;
+Keywords=files;folders;file manager;search;favorites;
