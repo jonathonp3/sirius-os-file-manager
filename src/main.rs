@@ -4768,6 +4768,42 @@ fn attach_file_context_menu(row: &gtk::Box, list_item: &gtk::ListItem) {
     row.add_controller(gesture);
 }
 
+fn file_drag_provider(uris: &[String]) -> Option<gtk::gdk::ContentProvider> {
+    if uris.is_empty() {
+        return None;
+    }
+    let files: Vec<gio::File> = uris.iter().map(|uri| gio::File::for_uri(uri)).collect();
+    let file_list = gtk::gdk::FileList::from_array(&files);
+    let file_value = glib::Value::from(file_list);
+    let file_provider = gtk::gdk::ContentProvider::for_value(&file_value);
+    let uri_list = file_uri_list_payload(uris);
+    let uri_provider = gtk::gdk::ContentProvider::for_bytes(
+        "text/uri-list",
+        &glib::Bytes::from(uri_list.as_bytes()),
+    );
+    Some(gtk::gdk::ContentProvider::new_union(&[
+        uri_provider,
+        file_provider,
+    ]))
+}
+
+fn attach_file_drag_source(row: &gtk::Box, list_item: &gtk::ListItem) {
+    let drag_source = gtk::DragSource::new();
+    drag_source.set_actions(gtk::gdk::DragAction::COPY);
+    let list_item_for_drag = list_item.clone();
+    drag_source.connect_prepare(move |_, _, _| {
+        let Some(state) = CURRENT_APP.with(|slot| slot.borrow().clone()) else {
+            return None;
+        };
+        let position = list_item_for_drag.position();
+        if !state.file_selection.is_selected(position) {
+            state.file_selection.select_item(position, true);
+        }
+        file_drag_provider(&state.selected_uris())
+    });
+    row.add_controller(drag_source);
+}
+
 fn file_list_factory() -> gtk::SignalListItemFactory {
     let factory = gtk::SignalListItemFactory::new();
     factory.connect_setup(|_, list_item| {
@@ -4800,6 +4836,7 @@ fn file_list_factory() -> gtk::SignalListItemFactory {
         list_item.set_child(Some(&row));
         list_item.set_activatable(true);
         attach_file_context_menu(&row, list_item);
+        attach_file_drag_source(&row, list_item);
     });
     factory.connect_bind(|_, list_item| {
         let Some(list_item) = list_item.downcast_ref::<gtk::ListItem>() else {
@@ -4860,6 +4897,7 @@ fn icon_grid_factory() -> gtk::SignalListItemFactory {
         list_item.set_child(Some(&row));
         list_item.set_activatable(true);
         attach_file_context_menu(&row, list_item);
+        attach_file_drag_source(&row, list_item);
     });
     factory.connect_bind(|_, list_item| {
         let Some(list_item) = list_item.downcast_ref::<gtk::ListItem>() else {

@@ -57,6 +57,7 @@ Early development. The initial 0.1 foundation currently provides:
 - Remote copy/move between local and GVfs locations, including SFTP upload/download
 - Local file actions: New Folder, Rename, Copy, Cut, Paste, Trash, permanent delete, Copy Path
 - Copy/Cut publish file references for other apps; Copy Path puts a path on the clipboard as text
+- Drag files and folders out of Vela into terminals and apps such as DeepSeek Harness
 - Multi-selection with keyboard shortcuts for common file actions
 - Queued copy/move operations with progress, cancellation, and skip/replace/keep-both conflict handling
 - Context-menu Compress dialog with archive name, TAR (tar.xz) by default, ZIP, or encrypted ZIP, password confirmation, and a background status dialog
