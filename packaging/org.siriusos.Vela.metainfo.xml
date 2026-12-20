@@ -21,6 +21,9 @@
   </categories>
   <url type="homepage">https://github.com/jonathonp3/sirius-os-file-manager</url>
   <releases>
+    <release version="0.1.37" date="2026-12-20">
+      <description><p>Add a Settings → Default applications option to make Vela the default GNOME file manager for folders.</p></description>
+    </release>
     <release version="0.1.36" date="2026-12-20">
       <description><p>Publish copied and cut files and folders as standard file clipboard references (text/uri-list and x-special/gnome-copied-files), so file-aware apps can paste the actual files instead of receiving a path string. Copy Path remains the text-path action.</p></description>
     </release>

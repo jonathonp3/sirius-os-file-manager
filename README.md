@@ -41,6 +41,7 @@ Early development. The initial 0.1 foundation currently provides:
 - Home, common XDG folders, Other Locations, Network, Trash, and mounted-drive sidebar shortcuts
 - Settings option to show or hide fstab-mounted internal drives while keeping removable USB drives visible
 - Keyboard shortcuts reference in Settings and via Ctrl+?
+- Settings option to set Vela as the default GNOME file manager
 - Nextcloud connection help section in Settings
 - Right-click mount entries to Open, Unmount, or Eject
 - Connect to Server with protocol, server/IP, username, port, and path fields for SFTP, SMB/CIFS, FTP, WebDAV/WebDAVS, NFS, and Nextcloud

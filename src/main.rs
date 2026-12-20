@@ -1775,9 +1775,40 @@ impl AppState {
         });
         help_group.add(&nextcloud_help_row);
 
+        let defaults_group = adw::PreferencesGroup::new();
+        defaults_group.set_title("Default applications");
+        let file_manager_row = adw::ActionRow::new();
+        file_manager_row.set_title("Default file manager");
+        file_manager_row.set_subtitle(&file_manager_default_subtitle());
+        let make_default_button = gtk::Button::with_label("Set as Default");
+        file_manager_row.add_suffix(&make_default_button);
+        let weak = Rc::downgrade(self);
+        let file_manager_row_for_button = file_manager_row.clone();
+        make_default_button.connect_clicked(move |_| {
+            if let Some(state) = weak.upgrade() {
+                match set_vela_as_default_file_manager() {
+                    Ok(desktop_id) => {
+                        file_manager_row_for_button.set_subtitle("Currently: Vela");
+                        state.status.set_text(&format!(
+                            "Vela set as the default file manager ({desktop_id})"
+                        ));
+                    }
+                    Err(error) => {
+                        file_manager_row_for_button
+                            .set_subtitle(&format!("Could not set default: {error}"));
+                        state.status.set_text(&format!(
+                            "Could not set Vela as the default file manager: {error}"
+                        ));
+                    }
+                }
+            }
+        });
+        defaults_group.add(&file_manager_row);
+
         page.add(&view_group);
         page.add(&appearance_group);
         page.add(&search_group);
+        page.add(&defaults_group);
         page.add(&help_group);
         preferences.add(&page);
         preferences.present();
@@ -5099,6 +5130,80 @@ fn build_connection_uri(
         format!("{uri}{}", glib::uri_escape_string(path, Some("/"), true))
     } else {
         format!("{uri}/{}", glib::uri_escape_string(path, Some("/"), true))
+    }
+}
+
+fn desktop_entry_available(desktop_id: &str) -> bool {
+    glib::user_data_dir()
+        .join("applications")
+        .join(desktop_id)
+        .exists()
+        || std::path::Path::new("/usr/share/applications")
+            .join(desktop_id)
+            .exists()
+}
+
+fn vela_desktop_id() -> Option<String> {
+    for desktop_id in ["org.siriusos.Vela.desktop", "vela.desktop"] {
+        if desktop_entry_available(desktop_id) {
+            return Some(desktop_id.to_string());
+        }
+    }
+    None
+}
+
+fn current_default_file_manager() -> Option<String> {
+    let output = std::process::Command::new("gio")
+        .args(["mime", "inode/directory"])
+        .output()
+        .ok()?;
+    let text = String::from_utf8_lossy(&output.stdout);
+    let first_line = text.lines().next()?;
+    let desktop_id = first_line.split('"').nth(1)?;
+    Some(desktop_id.to_string())
+}
+
+fn file_manager_display_name(desktop_id: &str) -> String {
+    match desktop_id {
+        "org.gnome.Nautilus.desktop" => "Files".to_string(),
+        "vela.desktop" | "org.siriusos.Vela.desktop" => "Vela".to_string(),
+        _ => desktop_id.to_string(),
+    }
+}
+
+fn file_manager_default_subtitle() -> String {
+    match current_default_file_manager() {
+        Some(desktop_id) => format!("Currently: {}", file_manager_display_name(&desktop_id)),
+        None => "No default file manager detected".to_string(),
+    }
+}
+
+fn set_vela_as_default_file_manager() -> Result<String, String> {
+    let desktop_id = vela_desktop_id().ok_or_else(|| {
+        "No installed Vela desktop entry found; integrate Vela with Gearlever first".to_string()
+    })?;
+    let gio_result = std::process::Command::new("gio")
+        .args(["mime", "inode/directory", &desktop_id])
+        .output();
+    if let Ok(output) = &gio_result {
+        if output.status.success() {
+            return Ok(desktop_id);
+        }
+    }
+    let xdg_result = std::process::Command::new("xdg-mime")
+        .args(["default", &desktop_id, "inode/directory"])
+        .output();
+    match xdg_result {
+        Ok(output) if output.status.success() => Ok(desktop_id),
+        Ok(output) => {
+            let message = String::from_utf8_lossy(&output.stderr).trim().to_string();
+            Err(if message.is_empty() {
+                "could not update the inode/directory association".to_string()
+            } else {
+                message
+            })
+        }
+        Err(error) => Err(format!("could not run xdg-mime: {error}")),
     }
 }
 
