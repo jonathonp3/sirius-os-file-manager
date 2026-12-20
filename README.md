@@ -33,7 +33,7 @@ Early development. The initial 0.1 foundation currently provides:
 - Ctrl+Z undo for local copy, move, rename, new-folder, new-document, and compress operations
 - Settings window for persisted hidden-file, folder-first, icon-view, and search-index defaults
 - About window with version, developer, website, and license information
-- Optional custom CSS theme file picker in Settings
+- Optional custom CSS theme file picker in Settings, remembering the last theme directory
 - Folder-first sorting option, hidden-file toggle with Ctrl+H, short timestamps, file type/size details
 - Delete moves selected files to Trash; Shift+Delete permanently deletes
 - Remembers window size across launches

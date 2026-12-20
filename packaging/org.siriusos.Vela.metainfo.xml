@@ -21,6 +21,9 @@
   </categories>
   <url type="homepage">https://github.com/jonathonp3/sirius-os-file-manager</url>
   <releases>
+    <release version="0.1.41" date="2026-12-20">
+      <description><p>Remember the last directory used by the custom CSS theme file chooser, including after resetting to the system theme.</p></description>
+    </release>
     <release version="0.1.40" date="2026-12-20">
       <description><p>Add a Default PDF viewer setting that sets Columba as the system application/pdf handler.</p></description>
     </release>

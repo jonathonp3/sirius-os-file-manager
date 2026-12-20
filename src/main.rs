@@ -1610,12 +1610,35 @@ impl AppState {
         let filters = gio::ListStore::new::<gtk::FileFilter>();
         filters.append(&filter);
         dialog.set_filters(Some(&filters));
+        let initial_directory = self
+            .settings
+            .borrow()
+            .theme_directory
+            .clone()
+            .filter(|directory| std::path::Path::new(directory).is_dir())
+            .or_else(|| {
+                self.settings
+                    .borrow()
+                    .theme_path
+                    .as_deref()
+                    .and_then(|path| std::path::Path::new(path).parent())
+                    .filter(|directory| directory.is_dir())
+                    .map(|directory| directory.display().to_string())
+            });
+        if let Some(directory) = initial_directory {
+            let initial = gio::File::for_path(directory);
+            dialog.set_initial_folder(Some(&initial));
+        }
         let weak = Rc::downgrade(self);
         glib::spawn_future_local(async move {
             if let Ok(file) = dialog.open_future(Some(&parent)).await {
                 if let Some(path) = file.path() {
                     let path_string = path.display().to_string();
                     if let Some(state) = weak.upgrade() {
+                        if let Some(directory) = path.parent() {
+                            state.settings.borrow_mut().theme_directory =
+                                Some(directory.display().to_string());
+                        }
                         state.settings.borrow_mut().theme_path = Some(path_string.clone());
                         state.save_settings();
                         state.apply_theme();
