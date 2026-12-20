@@ -21,6 +21,9 @@
   </categories>
   <url type="homepage">https://github.com/jonathonp3/sirius-os-file-manager</url>
   <releases>
+    <release version="0.1.39" date="2026-12-20">
+      <description><p>Add Open With to the file context menu and launch all selected items through the chosen application.</p></description>
+    </release>
     <release version="0.1.38" date="2026-12-20">
       <description><p>Allow files and folders to be dragged out of Vela into terminals and other apps, including DeepSeek Harness, using GTK file-list and URI-list drag data.</p></description>
     </release>

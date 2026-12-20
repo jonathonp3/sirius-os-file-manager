@@ -2849,24 +2849,46 @@ impl AppState {
         let Some(file) = self.current_file.borrow().clone() else {
             return;
         };
+        self.open_files_with_dialog(vec![file]);
+    }
+
+    fn open_selected_with(self: &Rc<Self>) {
+        let entries = self.selected_file_entries();
+        if entries.is_empty() {
+            self.status.set_text("Select items to open");
+            return;
+        }
+        self.open_files_with_dialog(
+            entries
+                .into_iter()
+                .map(|entry| entry.file)
+                .collect::<Vec<_>>(),
+        );
+    }
+
+    #[allow(deprecated)]
+    fn open_files_with_dialog(self: &Rc<Self>, files: Vec<gio::File>) {
+        let Some(file) = files.first().cloned() else {
+            return;
+        };
         let dialog = gtk::AppChooserDialog::new(Some(&self.window), gtk::DialogFlags::MODAL, &file);
         dialog.set_heading("Open With");
         dialog.set_title(Some("Open With"));
         dialog.set_default_response(gtk::ResponseType::Accept);
         let weak = Rc::downgrade(self);
-        let launch_file = file.clone();
+        let launch_files = files;
         dialog.connect_response(move |dialog, response| {
-            if response == gtk::ResponseType::Accept {
-                if let Some(app_info) = dialog.app_info() {
-                    let result =
-                        app_info.launch(&[launch_file.clone()], None::<&gio::AppLaunchContext>);
-                    if let Some(state) = weak.upgrade() {
-                        match result {
-                            Ok(()) => state.status.set_text("Opened with selected application"),
-                            Err(error) => state
-                                .status
-                                .set_text(&format!("Could not open with application: {error}")),
-                        }
+            if response == gtk::ResponseType::Accept
+                && let Some(app_info) = dialog.app_info()
+            {
+                let app_name = app_info.name();
+                let result = app_info.launch(&launch_files, None::<&gio::AppLaunchContext>);
+                if let Some(state) = weak.upgrade() {
+                    match result {
+                        Ok(()) => state.status.set_text(&format!("Opened with {app_name}")),
+                        Err(error) => state
+                            .status
+                            .set_text(&format!("Could not open with application: {error}")),
                     }
                 }
             }
@@ -3330,6 +3352,12 @@ impl AppState {
             weak.clone(),
             &popover,
             |state| state.open_selected(),
+        ));
+        menu.append(&context_menu_button(
+            "Open With…",
+            weak.clone(),
+            &popover,
+            |state| state.open_selected_with(),
         ));
         menu.append(&context_menu_button(
             "Cut",

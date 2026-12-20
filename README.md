@@ -21,7 +21,7 @@ Early development. The initial 0.1 foundation currently provides:
 - Tabs with per-tab navigate history, tab strip, New Tab (Ctrl+T), and Close Tab (Ctrl+W)
 - Detailed list and icon views sharing the same file model and multi-selection
 - AppImage packaging and GitHub latest-release workflow for Gearlever
-- Nautilus-style right-click file menu: Open, Cut, Copy, Move to, Copy to, Rename, Compress ZIP, Email, Trash, Delete Permanently, Properties, and Permissions
+- Nautilus-style right-click file menu: Open, Open With, Cut, Copy, Move to, Copy to, Rename, Compress ZIP, Email, Trash, Delete Permanently, Properties, and Permissions
 - Nautilus-like row spacing in the list view
 - Compact single-line file rows for Nautilus-like density
 - Dense icon grid with 64px icons at the default zoom, about 19 folders across on a full-size screen
