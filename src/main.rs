@@ -1805,6 +1805,35 @@ impl AppState {
         });
         defaults_group.add(&file_manager_row);
 
+        let pdf_viewer_row = adw::ActionRow::new();
+        pdf_viewer_row.set_title("Default PDF viewer");
+        pdf_viewer_row.set_subtitle(&pdf_viewer_default_subtitle());
+        let make_pdf_default_button = gtk::Button::with_label("Set as Default");
+        make_pdf_default_button.set_valign(gtk::Align::Center);
+        pdf_viewer_row.add_suffix(&make_pdf_default_button);
+        let weak = Rc::downgrade(self);
+        let pdf_viewer_row_for_button = pdf_viewer_row.clone();
+        make_pdf_default_button.connect_clicked(move |_| {
+            if let Some(state) = weak.upgrade() {
+                match set_columba_as_default_pdf_viewer() {
+                    Ok(desktop_id) => {
+                        pdf_viewer_row_for_button.set_subtitle("Currently: Columba");
+                        state.status.set_text(&format!(
+                            "Columba set as the default PDF viewer ({desktop_id})"
+                        ));
+                    }
+                    Err(error) => {
+                        pdf_viewer_row_for_button
+                            .set_subtitle(&format!("Could not set default: {error}"));
+                        state.status.set_text(&format!(
+                            "Could not set Columba as the default PDF viewer: {error}"
+                        ));
+                    }
+                }
+            }
+        });
+        defaults_group.add(&pdf_viewer_row);
+
         page.add(&view_group);
         page.add(&appearance_group);
         page.add(&search_group);
@@ -5265,6 +5294,74 @@ fn set_vela_as_default_file_manager() -> Result<String, String> {
             let message = String::from_utf8_lossy(&output.stderr).trim().to_string();
             Err(if message.is_empty() {
                 "could not update the inode/directory association".to_string()
+            } else {
+                message
+            })
+        }
+        Err(error) => Err(format!("could not run xdg-mime: {error}")),
+    }
+}
+
+fn columba_desktop_id() -> Option<String> {
+    for desktop_id in ["org.siriusos.Columba.desktop", "columba.desktop"] {
+        if desktop_entry_available(desktop_id) {
+            return Some(desktop_id.to_string());
+        }
+    }
+    None
+}
+
+fn current_default_pdf_viewer() -> Option<String> {
+    let output = std::process::Command::new("gio")
+        .args(["mime", "application/pdf"])
+        .output()
+        .ok()?;
+    let text = String::from_utf8_lossy(&output.stdout);
+    let first_line = text.lines().next()?;
+    let desktop_id = first_line.split('"').nth(1)?;
+    Some(desktop_id.to_string())
+}
+
+fn pdf_viewer_display_name(desktop_id: &str) -> String {
+    match desktop_id {
+        "org.siriusos.Columba.desktop" | "columba.desktop" => "Columba".to_string(),
+        "org.gnome.Papers.desktop" => "Papers".to_string(),
+        "org.gnome.Evince.desktop" => "Document Viewer".to_string(),
+        "com.google.Chrome.desktop" => "Google Chrome".to_string(),
+        "org.libreoffice.LibreOffice.draw.desktop" => "LibreOffice Draw".to_string(),
+        _ => desktop_id.to_string(),
+    }
+}
+
+fn pdf_viewer_default_subtitle() -> String {
+    match current_default_pdf_viewer() {
+        Some(desktop_id) => format!("Currently: {}", pdf_viewer_display_name(&desktop_id)),
+        None => "No default PDF viewer detected".to_string(),
+    }
+}
+
+fn set_columba_as_default_pdf_viewer() -> Result<String, String> {
+    let desktop_id = columba_desktop_id().ok_or_else(|| {
+        "No installed Columba desktop entry found; integrate Columba with Gearlever first"
+            .to_string()
+    })?;
+    let gio_result = std::process::Command::new("gio")
+        .args(["mime", "application/pdf", &desktop_id])
+        .output();
+    if let Ok(output) = &gio_result
+        && output.status.success()
+    {
+        return Ok(desktop_id);
+    }
+    let xdg_result = std::process::Command::new("xdg-mime")
+        .args(["default", &desktop_id, "application/pdf"])
+        .output();
+    match xdg_result {
+        Ok(output) if output.status.success() => Ok(desktop_id),
+        Ok(output) => {
+            let message = String::from_utf8_lossy(&output.stderr).trim().to_string();
+            Err(if message.is_empty() {
+                "could not update the application/pdf association".to_string()
             } else {
                 message
             })
