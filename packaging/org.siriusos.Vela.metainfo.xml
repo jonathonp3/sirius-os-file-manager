@@ -21,6 +21,9 @@
   </categories>
   <url type="homepage">https://github.com/jonathonp3/sirius-os-file-manager</url>
   <releases>
+    <release version="0.1.42" date="2026-12-21">
+      <description><p>Restore files and folders moved to Trash with Ctrl+Z, keep the file list scroll position after deletions, and cache directory sort keys for faster folder loading.</p></description>
+    </release>
     <release version="0.1.41" date="2026-12-20">
       <description><p>Remember the last directory used by the custom CSS theme file chooser, including after resetting to the system theme.</p></description>
     </release>

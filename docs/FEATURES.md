@@ -44,14 +44,14 @@ foundation.
 - [ ] Open With
 - [x] Copy, cut, paste, move, rename, and new folder (local)
 - [x] Trash and permanent delete with confirmation
-- [ ] Restore from trash
+- [x] Restore from trashed files and folders with Ctrl+Z
 - [x] Permanent-delete action with confirmation and Shift+Delete
 - [ ] Permanent-delete default preference toggle
 - [x] Multi-selection
 - [ ] Select all and invert selection
 - [x] Right-click context menu for file/folder actions
 - [x] Empty-space context menu with new folder, New Document dialog with template selection, open with, console, paste, and select all
-- [x] Ctrl+Z undo for local copy, move, rename, new folder, new document, and compression
+- [x] Ctrl+Z undo for local copy, move, trash/restore, rename, new folder, new document, and compression
 - [x] Compression dialog with archive name, TAR/ZIP/encrypted ZIP methods, and password confirmation
 - [ ] Drag and drop between folders, tabs, and split panes
 - [x] Copy Path

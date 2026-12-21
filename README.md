@@ -30,12 +30,13 @@ Early development. The initial 0.1 foundation currently provides:
 - Persistent scrollbars in the sidebar and main file/search views
 - Empty-space right-click menu: New Folder, New Document name/format dialog with a Start from template dropdown, Open With, Open in Console, Paste, and Select All
 - Empty-space left-click clears the current file selection
-- Ctrl+Z undo for local copy, move, rename, new-folder, new-document, and compress operations
+- Ctrl+Z undo for local copy, move, trash/restore, rename, new-folder, new-document, and compress operations
 - Settings window for persisted hidden-file, folder-first, icon-view, and search-index defaults
 - About window with version, developer, website, and license information
 - Optional custom CSS theme file picker in Settings, remembering the last theme directory
 - Folder-first sorting option, hidden-file toggle with Ctrl+H, short timestamps, file type/size details
 - Delete moves selected files to Trash; Shift+Delete permanently deletes
+- Deleting or moving items to Trash removes the rows in place and keeps the current scroll position
 - Remembers window size across launches
 - Double-click opens folders in Vela and files in the default application
 - Home, common XDG folders, Other Locations, Network, Trash, and mounted-drive sidebar shortcuts

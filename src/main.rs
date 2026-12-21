@@ -171,6 +171,7 @@ impl NewDocumentFormat {
 enum UndoEntry {
     Copy { paths: Vec<PathBuf> },
     Move { pairs: Vec<(PathBuf, PathBuf)> },
+    Trash { paths: Vec<PathBuf> },
     Rename { from: PathBuf, to: PathBuf },
     NewFolder { path: PathBuf },
     NewFile { path: PathBuf },
@@ -1548,6 +1549,35 @@ impl AppState {
                     )
                 }
             }
+            UndoEntry::Trash { paths } => {
+                let mut errors = Vec::new();
+                let mut restored = Vec::new();
+                for path in paths.iter().rev() {
+                    match restore_from_trash(path) {
+                        Ok(()) => restored.push(path.clone()),
+                        Err(error) => errors.push(format!("{}: {error}", path.display())),
+                    }
+                }
+                if let Some(path) = restored.last().cloned() {
+                    self.pending_selection.replace(Some(path));
+                }
+                if errors.is_empty() {
+                    format!(
+                        "Restored {} item{} from Trash",
+                        restored.len(),
+                        if restored.len() == 1 { "" } else { "s" }
+                    )
+                } else if restored.is_empty() {
+                    format!("Could not restore from Trash: {}", errors[0])
+                } else {
+                    format!(
+                        "Restored {} item(s); {} failed: {}",
+                        restored.len(),
+                        errors.len(),
+                        errors[0]
+                    )
+                }
+            }
             UndoEntry::Rename { from, to } => {
                 if !to.exists() {
                     "Rename target no longer exists".to_string()
@@ -2508,6 +2538,25 @@ impl AppState {
             entries.push(object.borrow::<FileEntry>().clone());
         }
         entries
+    }
+
+    fn remove_store_uris(&self, uris: &[String]) {
+        for index in (0..self.store.n_items()).rev() {
+            let Some(item) = self.store.item(index) else {
+                continue;
+            };
+            let Some(object) = item.downcast::<BoxedAnyObject>().ok() else {
+                continue;
+            };
+            let remove = {
+                let entry = object.borrow::<FileEntry>();
+                let uri = entry.file.uri();
+                uris.iter().any(|item| item == uri.as_str())
+            };
+            if remove {
+                self.store.remove(index);
+            }
+        }
     }
 
     fn edit_labels_for_selection(self: &Rc<Self>) {
@@ -4162,11 +4211,25 @@ impl AppState {
         }
         let mut moved = 0usize;
         let mut errors = Vec::new();
+        let mut removed_uris = Vec::new();
+        let mut trashed_paths = Vec::new();
         for entry in selected {
+            let uri = entry.file.uri().to_string();
             match entry.file.trash(gio::Cancellable::NONE) {
-                Ok(()) => moved += 1,
+                Ok(()) => {
+                    moved += 1;
+                    removed_uris.push(uri);
+                    if let Some(path) = entry.file.path() {
+                        trashed_paths.push(path);
+                    }
+                }
                 Err(error) => errors.push(format!("{}: {error}", entry.name)),
             }
+        }
+        if !trashed_paths.is_empty() {
+            self.push_undo(UndoEntry::Trash {
+                paths: trashed_paths,
+            });
         }
         if errors.is_empty() {
             self.status.set_text(&format!(
@@ -4180,7 +4243,7 @@ impl AppState {
                 errors[0]
             ));
         }
-        self.reload_current();
+        self.remove_store_uris(&removed_uris);
     }
 
     fn delete_selected_permanently(self: &Rc<Self>) {
@@ -4209,9 +4272,13 @@ impl AppState {
                 if let Some(state) = weak.upgrade() {
                     let mut deleted = 0usize;
                     let mut errors = Vec::new();
+                    let mut deleted_uris = Vec::new();
                     for path in &paths {
                         match remove_path(path) {
-                            Ok(()) => deleted += 1,
+                            Ok(()) => {
+                                deleted += 1;
+                                deleted_uris.push(gio::File::for_path(path).uri().to_string());
+                            }
                             Err(error) => errors.push(format!("{}: {error}", path.display())),
                         }
                     }
@@ -4227,7 +4294,7 @@ impl AppState {
                             errors[0]
                         ));
                     }
-                    state.reload_current();
+                    state.remove_store_uris(&deleted_uris);
                 }
             }
             dialog.close();
@@ -5153,13 +5220,9 @@ fn file_entry(file: gio::File, info: gio::FileInfo) -> FileEntry {
 }
 
 fn sort_entries(entries: &mut [FileEntry], folders_first: bool) {
-    entries.sort_by(|left, right| {
-        let folder_order = if folders_first {
-            right.is_dir.cmp(&left.is_dir)
-        } else {
-            std::cmp::Ordering::Equal
-        };
-        folder_order.then_with(|| left.name.to_lowercase().cmp(&right.name.to_lowercase()))
+    entries.sort_by_cached_key(|entry| {
+        let folder_order = if folders_first { !entry.is_dir } else { false };
+        (folder_order, entry.name.to_lowercase())
     });
 }
 
@@ -5895,6 +5958,57 @@ fn remove_path(path: &std::path::Path) -> std::io::Result<()> {
     }
 }
 
+fn restore_from_trash(original: &Path) -> Result<(), String> {
+    if std::fs::symlink_metadata(original).is_ok() {
+        return Err("the original path already exists".to_string());
+    }
+    let trashed = find_trashed_file(original)?;
+    if let Some(parent) = original.parent() {
+        std::fs::create_dir_all(parent)
+            .map_err(|error| format!("could not recreate its folder: {error}"))?;
+    }
+    let destination = gio::File::for_path(original);
+    trashed
+        .move_(
+            &destination,
+            gio::FileCopyFlags::NONE,
+            None::<&gio::Cancellable>,
+            None,
+        )
+        .map_err(|error| format!("could not move it out of Trash: {error}"))
+}
+
+fn find_trashed_file(original: &Path) -> Result<gio::File, String> {
+    let root = gio::File::for_uri("trash:///");
+    let enumerator = root
+        .enumerate_children(
+            "standard::name,trash::orig-path,trash::deletion-date",
+            gio::FileQueryInfoFlags::NONE,
+            None::<&gio::Cancellable>,
+        )
+        .map_err(|error| format!("could not inspect Trash: {error}"))?;
+    let mut best: Option<(String, gio::File)> = None;
+    for info in enumerator {
+        let info = info.map_err(|error| format!("could not read Trash: {error}"))?;
+        let Some(original_path) = info.attribute_byte_string("trash::orig-path") else {
+            continue;
+        };
+        if Path::new(original_path.as_str()) != original {
+            continue;
+        }
+        let deletion_date = info
+            .attribute_string("trash::deletion-date")
+            .map(|value| value.to_string())
+            .unwrap_or_default();
+        if best.as_ref().is_none_or(|(date, _)| deletion_date >= *date) {
+            let trashed = root.resolve_relative_path(info.name());
+            best = Some((deletion_date, trashed));
+        }
+    }
+    best.map(|(_, file)| file)
+        .ok_or_else(|| "could not find it in Trash".to_string())
+}
+
 fn operation_has_conflicts(request: &OperationRequest) -> bool {
     request.sources.iter().any(|source| {
         let Some(name) = source.file_name() else {
@@ -6596,6 +6710,31 @@ mod tests {
         std::fs::write(&first, "two").unwrap();
         let second = copy_destination(&root, &source);
         assert_eq!(second.file_name().unwrap(), "notes (copy 2).txt");
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn trash_restore_recovers_a_directory() {
+        let nonce = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let root =
+            glib::user_cache_dir().join(format!("vela-trash-undo-{}-{nonce}", std::process::id()));
+        let nested = root.join("nested");
+        std::fs::create_dir_all(&nested).unwrap();
+        std::fs::write(nested.join("note.txt"), "keep me").unwrap();
+
+        gio::File::for_path(&root)
+            .trash(gio::Cancellable::NONE)
+            .unwrap();
+        assert!(!root.exists());
+
+        restore_from_trash(&root).unwrap();
+        assert_eq!(
+            std::fs::read_to_string(nested.join("note.txt")).unwrap(),
+            "keep me"
+        );
         std::fs::remove_dir_all(root).unwrap();
     }
 
