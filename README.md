@@ -223,14 +223,18 @@ MIT. See [LICENSE](LICENSE).
 
 ## Install
 
-Download the latest AppImage from:
+Gearlever is the supported way to install and update Vela. See
+[docs/gearlever-releases.md](docs/gearlever-releases.md) for the release
+contract and update procedure.
+
+For manual testing, download the latest AppImage from:
 
 ```text
 https://github.com/jonathonp3/sirius-os-file-manager/releases/tag/latest
 ```
 
-Gearlever can manage updates using the release's `.zsync` file. Each release
-publishes `Vela-<version>.AppImage`, its `.zsync`, and a SHA-256 checksum.
+Each release publishes `Vela-<version>.AppImage`, its `.zsync`, and a SHA-256
+checksum. Gearlever uses the release's `.zsync` file for updates.
 
 ## Build
 
