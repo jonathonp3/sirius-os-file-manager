@@ -21,6 +21,9 @@
   </categories>
   <url type="homepage">https://github.com/jonathonp3/sirius-os-file-manager</url>
   <releases>
+    <release version="0.1.43" date="2026-12-22">
+      <description><p>Avoid the first-launch GVfs network/WS-Discovery timeout by creating the Network location lazily, and insert newly added bookmarks in natural label order while keeping manual drag reordering.</p></description>
+    </release>
     <release version="0.1.42" date="2026-12-21">
       <description><p>Restore files and folders moved to Trash with Ctrl+Z, keep the file list scroll position after deletions, and cache directory sort keys for faster folder loading.</p></description>
     </release>

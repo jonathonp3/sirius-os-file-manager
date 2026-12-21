@@ -1,3 +1,4 @@
+use std::cmp::Ordering;
 use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
@@ -42,7 +43,12 @@ impl BookmarkStore {
         } else {
             label.trim().to_string()
         };
-        self.bookmarks.push(Bookmark { label, uri });
+        let insert_at = self
+            .bookmarks
+            .iter()
+            .position(|bookmark| natural_label_cmp(&label, &bookmark.label) == Ordering::Less)
+            .unwrap_or(self.bookmarks.len());
+        self.bookmarks.insert(insert_at, Bookmark { label, uri });
         self.save()?;
         Ok(true)
     }
@@ -107,6 +113,54 @@ impl BookmarkStore {
     }
 }
 
+fn natural_label_cmp(left: &str, right: &str) -> Ordering {
+    let left = left.to_lowercase();
+    let right = right.to_lowercase();
+    let mut left_chars = left.chars().peekable();
+    let mut right_chars = right.chars().peekable();
+    loop {
+        match (left_chars.peek().copied(), right_chars.peek().copied()) {
+            (None, None) => return Ordering::Equal,
+            (None, Some(_)) => return Ordering::Less,
+            (Some(_), None) => return Ordering::Greater,
+            (Some(left_char), Some(right_char))
+                if left_char.is_ascii_digit() && right_char.is_ascii_digit() =>
+            {
+                let left_number = take_digits(&mut left_chars);
+                let right_number = take_digits(&mut right_chars);
+                let left_number = left_number.trim_start_matches('0');
+                let right_number = right_number.trim_start_matches('0');
+                let ordering = left_number
+                    .len()
+                    .cmp(&right_number.len())
+                    .then_with(|| left_number.cmp(right_number));
+                if ordering != Ordering::Equal {
+                    return ordering;
+                }
+            }
+            (Some(left_char), Some(right_char)) => {
+                if left_char != right_char {
+                    return left_char.cmp(&right_char);
+                }
+                left_chars.next();
+                right_chars.next();
+            }
+        }
+    }
+}
+
+fn take_digits(chars: &mut std::iter::Peekable<std::str::Chars<'_>>) -> String {
+    let mut digits = String::new();
+    while let Some(character) = chars.peek().copied() {
+        if !character.is_ascii_digit() {
+            break;
+        }
+        digits.push(character);
+        chars.next();
+    }
+    digits
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -141,6 +195,32 @@ mod tests {
         assert!(store.remove("file:///home/test").unwrap());
         assert!(store.remove("file:///home/two").unwrap());
         assert!(store.bookmarks().is_empty());
+        let _ = std::fs::remove_file(&store.path);
+    }
+
+    #[test]
+    fn bookmarks_are_inserted_in_natural_label_order() {
+        let mut store = BookmarkStore {
+            path: std::env::temp_dir().join(format!(
+                "vela-bookmarks-natural-test-{}.json",
+                std::process::id()
+            )),
+            bookmarks: Vec::new(),
+        };
+        for (label, uri) in [
+            ("Zeta", "file:///zeta"),
+            ("alpha", "file:///alpha"),
+            ("Folder 10", "file:///folder-10"),
+            ("Folder 2", "file:///folder-2"),
+        ] {
+            store.add(label.to_string(), uri.to_string()).unwrap();
+        }
+        let labels: Vec<&str> = store
+            .bookmarks()
+            .iter()
+            .map(|bookmark| bookmark.label.as_str())
+            .collect();
+        assert_eq!(labels, ["alpha", "Folder 2", "Folder 10", "Zeta"]);
         let _ = std::fs::remove_file(&store.path);
     }
 }

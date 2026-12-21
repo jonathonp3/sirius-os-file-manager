@@ -49,7 +49,7 @@ Early development. The initial 0.1 foundation currently provides:
 - Connect to Server with protocol, server/IP, username, port, and path fields for SFTP, SMB/CIFS, FTP, WebDAV/WebDAVS, NFS, and Nextcloud
 - Nextcloud Desktop sync folders listed in the sidebar
 - Resizable sidebar with ellipsized labels when narrowed
-- Ctrl+D or Add Bookmark bookmarks the current location; bookmarks appear in the sidebar and can be dragged to reorder them
+- Ctrl+D or Add Bookmark bookmarks the current location; new bookmarks are inserted in natural label order and can be dragged to reorder them
 - Right-click a bookmark to Open or Remove it
 - Connect to Nextcloud over WebDAV with a username and app password without the desktop client
 - Import a Nextcloud `.p12/.pfx` bundle or plain `.crt/.cer/.pem` CA file to trust its private CA for direct WebDAV

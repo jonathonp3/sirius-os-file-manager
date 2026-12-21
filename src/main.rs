@@ -51,10 +51,23 @@ thread_local! {
 struct Place {
     label: String,
     icon: String,
-    file: gio::File,
+    file: Option<gio::File>,
+    uri: String,
     mount: Option<gio::Mount>,
     bookmark_uri: Option<String>,
     connection_uri: Option<String>,
+}
+
+impl Place {
+    fn file(&self) -> gio::File {
+        self.file
+            .clone()
+            .unwrap_or_else(|| gio::File::for_uri(&self.uri))
+    }
+
+    fn path(&self) -> Option<PathBuf> {
+        self.file.as_ref().and_then(|file| file.path())
+    }
 }
 
 #[derive(Clone)]
@@ -882,11 +895,11 @@ fn build_ui(application: &adw::Application) {
     sidebar.connect_row_activated(move |_, row| {
         if let Some(state) = weak.upgrade() {
             if let Some(place) = state.places.borrow().get(row.index() as usize) {
-                let uri = place.file.uri().to_string();
+                let uri = place.uri.clone();
                 if needs_network_mount(&uri) {
                     state.connect_to_location(&uri, None);
                 } else {
-                    state.navigate_to(place.file.clone(), true);
+                    state.navigate_to(place.file(), true);
                 }
             }
         }
@@ -5585,10 +5598,12 @@ fn needs_network_mount(uri: &str) -> bool {
 }
 
 fn place(label: &str, icon: &str, file: gio::File) -> Place {
+    let uri = file.uri().to_string();
     Place {
         label: label.to_string(),
         icon: icon.to_string(),
-        file,
+        file: Some(file),
+        uri,
         mount: None,
         bookmark_uri: None,
         connection_uri: None,
@@ -5705,7 +5720,8 @@ fn append_saved_places(places: &mut Vec<Place>, connections: &ConnectionStore) {
         places.push(Place {
             label: connection.label.clone(),
             icon: "network-server-symbolic".to_string(),
-            file: gio::File::for_uri(&connection.uri),
+            file: Some(gio::File::for_uri(&connection.uri)),
+            uri: connection.uri.clone(),
             mount: None,
             bookmark_uri: None,
             connection_uri: Some(connection.uri.clone()),
@@ -5757,7 +5773,8 @@ fn build_places(show_fstab_mounts: bool, bookmarks: &BookmarkStore) -> Vec<Place
         places.push(Place {
             label: bookmark.label.clone(),
             icon: "user-bookmarks-symbolic".to_string(),
-            file: gio::File::for_uri(&bookmark.uri),
+            file: Some(gio::File::for_uri(&bookmark.uri)),
+            uri: bookmark.uri.clone(),
             mount: None,
             bookmark_uri: Some(bookmark.uri.clone()),
             connection_uri: None,
@@ -5768,11 +5785,18 @@ fn build_places(show_fstab_mounts: bool, bookmarks: &BookmarkStore) -> Vec<Place
         "computer-symbolic",
         gio::File::for_uri("computer:///"),
     ));
-    places.push(place(
-        "Network",
-        "network-workgroup-symbolic",
-        gio::File::for_uri("network:///"),
-    ));
+    // Constructing a GFile for network:/// starts GVfs's network and WS-Discovery
+    // backends synchronously. On a fresh login that can stall startup for ~10s
+    // while wsdd times out, so defer the GFile until the row is activated.
+    places.push(Place {
+        label: "Network".to_string(),
+        icon: "network-workgroup-symbolic".to_string(),
+        file: None,
+        uri: "network:///".to_string(),
+        mount: None,
+        bookmark_uri: None,
+        connection_uri: None,
+    });
     for folder in nextcloud::sync_folders() {
         places.push(place(
             &folder.label,
@@ -5811,7 +5835,7 @@ fn append_mount_places(places: &mut Vec<Place>, show_fstab_mounts: bool) {
         }
         if places
             .iter()
-            .any(|place| place.file.path().as_deref() == Some(path.as_path()))
+            .any(|place| place.path().as_deref() == Some(path.as_path()))
         {
             continue;
         }
@@ -5835,10 +5859,12 @@ fn append_mount_places(places: &mut Vec<Place>, show_fstab_mounts: bool) {
         } else {
             "drive-harddisk-symbolic"
         };
+        let uri = root.uri().to_string();
         places.push(Place {
             label,
             icon: icon.to_string(),
-            file: root,
+            file: Some(root),
+            uri,
             mount: Some(mount),
             bookmark_uri: None,
             connection_uri: None,
