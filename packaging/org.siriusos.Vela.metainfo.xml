@@ -21,6 +21,9 @@
   </categories>
   <url type="homepage">https://github.com/jonathonp3/sirius-os-file-manager</url>
   <releases>
+    <release version="0.1.44" date="2026-12-22">
+      <description><p>Launch the selected application from Open With by handling GTK’s OK response as well as Accept.</p></description>
+    </release>
     <release version="0.1.43" date="2026-12-22">
       <description><p>Avoid the first-launch GVfs network/WS-Discovery timeout by creating the Network location lazily, and insert newly added bookmarks in natural label order while keeping manual drag reordering.</p></description>
     </release>

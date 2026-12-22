@@ -41,7 +41,7 @@ foundation.
 ### File actions
 
 - [x] Open
-- [ ] Open With
+- [x] Open With
 - [x] Copy, cut, paste, move, rename, and new folder (local)
 - [x] Trash and permanent delete with confirmation
 - [x] Restore from trashed files and folders with Ctrl+Z

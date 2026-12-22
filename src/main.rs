@@ -2988,11 +2988,11 @@ impl AppState {
         let dialog = gtk::AppChooserDialog::new(Some(&self.window), gtk::DialogFlags::MODAL, &file);
         dialog.set_heading("Open With");
         dialog.set_title(Some("Open With"));
-        dialog.set_default_response(gtk::ResponseType::Accept);
+        dialog.set_default_response(gtk::ResponseType::Ok);
         let weak = Rc::downgrade(self);
         let launch_files = files;
         dialog.connect_response(move |dialog, response| {
-            if response == gtk::ResponseType::Accept
+            if app_chooser_accepted(response)
                 && let Some(app_info) = dialog.app_info()
             {
                 let app_name = app_info.name();
@@ -5931,6 +5931,10 @@ fn file_for_hit(hit: &SearchHit) -> gio::File {
     }
 }
 
+fn app_chooser_accepted(response: gtk::ResponseType) -> bool {
+    matches!(response, gtk::ResponseType::Ok | gtk::ResponseType::Accept)
+}
+
 fn copy_destination(directory: &std::path::Path, source: &std::path::Path) -> PathBuf {
     let base = directory.join(source.file_name().unwrap_or_default());
     if !base.exists() {
@@ -6724,6 +6728,13 @@ mod tests {
             std::env::temp_dir().join(format!("vela-fileops-test-{}-{nonce}", std::process::id()));
         std::fs::create_dir_all(&path).unwrap();
         path
+    }
+
+    #[test]
+    fn open_with_dialog_accepts_gtk_ok_and_accept_responses() {
+        assert!(app_chooser_accepted(gtk::ResponseType::Ok));
+        assert!(app_chooser_accepted(gtk::ResponseType::Accept));
+        assert!(!app_chooser_accepted(gtk::ResponseType::Cancel));
     }
 
     #[test]
