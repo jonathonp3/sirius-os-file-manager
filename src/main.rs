@@ -15,6 +15,7 @@ use gtk4::glib;
 use gtk4::prelude::*;
 use libadwaita as adw;
 use libadwaita::prelude::*;
+use walkdir::WalkDir;
 
 const APP_ID: &str = "org.siriusos.Vela";
 const FILE_ATTRIBUTES: &str = "standard::name,standard::display-name,standard::type,standard::icon,standard::content-type,standard::is-hidden,standard::size,time::modified";
@@ -2980,6 +2981,50 @@ impl AppState {
         );
     }
 
+    fn open_selected_with_pictor(self: &Rc<Self>) {
+        let paths: Vec<PathBuf> = self
+            .selected_file_entries()
+            .into_iter()
+            .filter_map(|entry| entry.file.path())
+            .collect();
+        if paths.is_empty() {
+            self.status
+                .set_text("Open with Pictor is available for local files and folders only");
+            return;
+        }
+        self.open_paths_with_pictor(paths);
+    }
+
+    fn open_current_folder_with_pictor(self: &Rc<Self>) {
+        let Some(path) = self
+            .current_file
+            .borrow()
+            .as_ref()
+            .and_then(|file| file.path())
+        else {
+            self.status
+                .set_text("Open Folder with Pictor is available for local folders only");
+            return;
+        };
+        self.open_paths_with_pictor(vec![path]);
+    }
+
+    fn open_paths_with_pictor(self: &Rc<Self>, paths: Vec<PathBuf>) {
+        let media = collect_media_files(&paths);
+        if media.is_empty() {
+            self.status
+                .set_text("No audio or video files were found in the selection");
+            return;
+        }
+        match launch_pictor_with_files(&media) {
+            Ok(()) => self.status.set_text(&format!(
+                "Opened {} media file(s) in Pictor",
+                media.len()
+            )),
+            Err(error) => self.status.set_text(&error),
+        }
+    }
+
     #[allow(deprecated)]
     fn open_files_with_dialog(self: &Rc<Self>, files: Vec<gio::File>) {
         let Some(file) = files.first().cloned() else {
@@ -3424,6 +3469,14 @@ impl AppState {
             &popover,
             |state| state.open_current_with(),
         ));
+        if pictor_desktop_path().is_some() {
+            menu.append(&context_menu_button(
+                "Open Folder with Pictor",
+                weak.clone(),
+                &popover,
+                |state| state.open_current_folder_with_pictor(),
+            ));
+        }
         menu.append(&context_menu_button(
             "Open in Console",
             weak.clone(),
@@ -3473,6 +3526,22 @@ impl AppState {
             &popover,
             |state| state.open_selected_with(),
         ));
+        let pictor_action = pictor_desktop_path().is_some()
+            && self.selected_file_entries().iter().any(|entry| {
+                entry.is_dir
+                    || entry
+                        .file
+                        .path()
+                        .is_some_and(|path| is_media_path(&path))
+            });
+        if pictor_action {
+            menu.append(&context_menu_button(
+                "Open with Pictor",
+                weak.clone(),
+                &popover,
+                |state| state.open_selected_with_pictor(),
+            ));
+        }
         menu.append(&context_menu_button(
             "Cut",
             weak.clone(),
@@ -5337,6 +5406,89 @@ fn desktop_entry_available(desktop_id: &str) -> bool {
             .exists()
 }
 
+fn is_media_path(path: &std::path::Path) -> bool {
+    let extension = path
+        .extension()
+        .and_then(|value| value.to_str())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    matches!(
+        extension.as_str(),
+        "mp4"
+            | "mkv"
+            | "webm"
+            | "mov"
+            | "avi"
+            | "ts"
+            | "m4v"
+            | "mp3"
+            | "flac"
+            | "m4a"
+            | "aac"
+            | "alac"
+            | "ogg"
+            | "opus"
+            | "wav"
+    )
+}
+
+fn collect_media_files(paths: &[PathBuf]) -> Vec<PathBuf> {
+    let mut media = Vec::new();
+    for path in paths {
+        if path.is_dir() {
+            for entry in WalkDir::new(path).into_iter().filter_map(Result::ok) {
+                if entry.file_type().is_file() && is_media_path(entry.path()) {
+                    media.push(entry.into_path());
+                }
+            }
+        } else if path.is_file() && is_media_path(path) {
+            media.push(path.clone());
+        }
+    }
+    media.sort();
+    media.dedup();
+    media
+}
+
+fn pictor_desktop_path() -> Option<PathBuf> {
+    for desktop_id in ["org.siriusos.Pictor.desktop", "pictor.desktop"] {
+        let user = glib::user_data_dir()
+            .join("applications")
+            .join(desktop_id);
+        if user.is_file() {
+            return Some(user);
+        }
+        let system = std::path::Path::new("/usr/share/applications").join(desktop_id);
+        if system.is_file() {
+            return Some(system);
+        }
+    }
+    None
+}
+
+fn launch_pictor_with_files(files: &[PathBuf]) -> Result<(), String> {
+    let desktop = pictor_desktop_path().ok_or_else(|| {
+        "No installed Pictor desktop entry found; integrate Pictor with Gearlever first".to_string()
+    })?;
+    let gio = find_in_path("gio").ok_or_else(|| "gio is not available on PATH".to_string())?;
+    let output = std::process::Command::new(gio)
+        .arg("launch")
+        .arg(&desktop)
+        .args(files)
+        .output()
+        .map_err(|error| format!("Could not launch Pictor: {error}"))?;
+    if output.status.success() {
+        Ok(())
+    } else {
+        let message = String::from_utf8_lossy(&output.stderr).trim().to_string();
+        Err(if message.is_empty() {
+            "Could not launch Pictor".to_string()
+        } else {
+            message
+        })
+    }
+}
+
 fn vela_desktop_id() -> Option<String> {
     for desktop_id in ["org.siriusos.Vela.desktop", "vela.desktop"] {
         if desktop_entry_available(desktop_id) {
@@ -6728,6 +6880,26 @@ mod tests {
             std::env::temp_dir().join(format!("vela-fileops-test-{}-{nonce}", std::process::id()));
         std::fs::create_dir_all(&path).unwrap();
         path
+    }
+
+    #[test]
+    fn collects_media_files_recursively_for_pictor() {
+        let root = temp_fixture();
+        let nested = root.join("album");
+        std::fs::create_dir_all(&nested).unwrap();
+        std::fs::write(root.join("one.mp3"), b"audio").unwrap();
+        std::fs::write(root.join("cover.jpg"), b"image").unwrap();
+        std::fs::write(root.join("notes.txt"), b"text").unwrap();
+        std::fs::write(nested.join("two.flac"), b"audio").unwrap();
+        let files = collect_media_files(&[root.clone()]);
+        assert_eq!(
+            files,
+            vec![
+                nested.join("two.flac"),
+                root.join("one.mp3"),
+            ]
+        );
+        std::fs::remove_dir_all(root).unwrap();
     }
 
     #[test]

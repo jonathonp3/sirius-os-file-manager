@@ -12,7 +12,7 @@ naming pattern used by Pictor, Sagitta, and the other Sirius applications.
 - Binary: `vela`
 - Repository: `sirius-os-file-manager`
 
-**Download:** [Vela 0.1.44 AppImage](https://github.com/jonathonp3/sirius-os-file-manager/releases/download/latest/Vela-0.1.44.AppImage) · [Latest release](https://github.com/jonathonp3/sirius-os-file-manager/releases/tag/latest)
+**Download:** [Vela 0.1.45 AppImage](https://github.com/jonathonp3/sirius-os-file-manager/releases/download/latest/Vela-0.1.45.AppImage) · [Latest release](https://github.com/jonathonp3/sirius-os-file-manager/releases/tag/latest)
 
 ## Status
 
@@ -23,14 +23,15 @@ Early development. The initial 0.1 foundation currently provides:
 - Tabs with per-tab navigate history, tab strip, New Tab (Ctrl+T), and Close Tab (Ctrl+W)
 - Detailed list and icon views sharing the same file model and multi-selection
 - AppImage packaging and GitHub latest-release workflow for Gearlever
-- Nautilus-style right-click file menu: Open, Open With, Cut, Copy, Move to, Copy to, Rename, Compress ZIP, Email, Trash, Delete Permanently, Properties, and Permissions
+- Nautilus-style right-click file menu: Open, Open With, Open with Pictor, Cut, Copy, Move to, Copy to, Rename, Compress ZIP, Email, Trash, Delete Permanently, Properties, and Permissions
+- Open with Pictor resolves selected folders recursively into audio/video files before launching Pictor
 - Nautilus-like row spacing in the list view
 - Compact single-line file rows for Nautilus-like density
 - Dense icon grid with 64px icons at the default zoom, about 19 folders across on a full-size screen
 - Toggle icon view with `Ctrl+I`
 - Icon-view and list-view zoom: `Ctrl+-` smaller, `Ctrl+=` larger, `Ctrl+0` reset; list icons go up to 96px
 - Persistent scrollbars in the sidebar and main file/search views
-- Empty-space right-click menu: New Folder, New Document name/format dialog with a Start from template dropdown, Open With, Open in Console, Paste, and Select All
+- Empty-space right-click menu: New Folder, New Document name/format dialog with a Start from template dropdown, Open With, Open Folder with Pictor, Open in Console, Paste, and Select All
 - Empty-space left-click clears the current file selection
 - Ctrl+Z undo for local copy, move, trash/restore, rename, new-folder, new-document, and compress operations
 - Settings window for persisted hidden-file, folder-first, icon-view, and search-index defaults
