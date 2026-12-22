@@ -76,6 +76,7 @@ foundation.
 
 - [x] Filename search in the current location with file-type and modified-date filters
 - [x] Content search with case-sensitive, whole-word/partial, and regex options
+- [x] Ctrl+F focuses search and typing runs a debounced search automatically
 - [x] Search progress and cancellation for long scans
 - [x] Configurable maximum file size for content search
 - [x] Search scope selector: current folder, Home, Desktop, Documents, Downloads

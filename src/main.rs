@@ -263,6 +263,7 @@ struct AppState {
     icons_toggle: gtk::CheckButton,
     search_rx: RefCell<Option<Receiver<SearchEvent>>>,
     search_cancel: RefCell<Option<Arc<AtomicBool>>>,
+    search_debounce: RefCell<Option<glib::SourceId>>,
 }
 
 fn main() -> glib::ExitCode {
@@ -406,7 +407,7 @@ fn build_ui(application: &adw::Application) {
     let location_toggle = gtk::ToggleButton::with_label("Path");
     location_toggle.set_tooltip_text(Some("Toggle breadcrumb and path entry (Ctrl+L)"));
     let search_entry = gtk::SearchEntry::new();
-    search_entry.set_placeholder_text(Some("Search file contents"));
+    search_entry.set_placeholder_text(Some("Search file contents (Ctrl+F)"));
     search_entry.set_width_chars(24);
     search_entry.set_tooltip_text(Some("Search file contents recursively in this folder"));
     let case_button = gtk::ToggleButton::with_label("Aa");
@@ -737,6 +738,7 @@ fn build_ui(application: &adw::Application) {
         icons_toggle: icons_toggle.clone(),
         search_rx: RefCell::new(None),
         search_cancel: RefCell::new(None),
+        search_debounce: RefCell::new(None),
     });
 
     add_state_action(&window, "new-tab", &state, |state| state.new_tab());
@@ -1016,16 +1018,29 @@ fn build_ui(application: &adw::Application) {
         }
     });
     let weak = Rc::downgrade(&state);
+    let changed_case = case_button.clone();
+    let changed_whole = whole_button.clone();
+    let changed_regex = regex_button.clone();
     search_entry.connect_search_changed(move |entry| {
         if let Some(state) = weak.upgrade() {
-            if entry.text().is_empty() {
+            let query = entry.text().to_string();
+            if query.trim().is_empty() {
+                state.cancel_search_debounce();
                 state.show_file_view();
+            } else {
+                let options = state.search_options(
+                    changed_case.is_active(),
+                    changed_whole.is_active(),
+                    changed_regex.is_active(),
+                );
+                state.schedule_search(&query, options);
             }
         }
     });
     let weak = Rc::downgrade(&state);
     search_entry.connect_stop_search(move |_| {
         if let Some(state) = weak.upgrade() {
+            state.cancel_search_debounce();
             state.show_file_view();
         }
     });
@@ -1213,6 +1228,12 @@ fn build_ui(application: &adw::Application) {
             gtk::gdk::Key::l | gtk::gdk::Key::L => {
                 if let Some(state) = weak.upgrade() {
                     state.edit_location();
+                }
+                true
+            }
+            gtk::gdk::Key::f | gtk::gdk::Key::F => {
+                if let Some(state) = weak.upgrade() {
+                    state.focus_search_entry();
                 }
                 true
             }
@@ -1996,6 +2017,8 @@ impl AppState {
                  Ctrl+W — Close tab\n\
                  Ctrl+Shift+N — New folder\n\
                  Ctrl+D — Add bookmark\n\
+                 Ctrl+L — Edit location path\n\
+                 Ctrl+F — Search files\n\
                  Ctrl+Z — Undo\n\
                  Ctrl+H — Show hidden files\n\
                  Ctrl+I — Toggle icon view\n\
@@ -2522,7 +2545,38 @@ impl AppState {
         });
     }
 
+    fn cancel_search_debounce(&self) {
+        if let Some(source) = self.search_debounce.borrow_mut().take() {
+            source.remove();
+        }
+    }
+
+    fn schedule_search(self: &Rc<Self>, query: &str, options: SearchOptions) {
+        self.cancel_search_debounce();
+        let query = query.trim().to_string();
+        if query.is_empty() {
+            self.show_file_view();
+            return;
+        }
+        let weak = Rc::downgrade(self);
+        let source = glib::timeout_add_local(std::time::Duration::from_millis(250), move || {
+            if let Some(state) = weak.upgrade() {
+                *state.search_debounce.borrow_mut() = None;
+                state.start_search(&query, options.clone());
+            }
+            ControlFlow::Break
+        });
+        *self.search_debounce.borrow_mut() = Some(source);
+    }
+
+    fn focus_search_entry(&self) {
+        self.search_entry.grab_focus();
+        let length = self.search_entry.text().chars().count() as i32;
+        self.search_entry.select_region(0, length);
+    }
+
     fn start_search(self: &Rc<Self>, query: &str, options: SearchOptions) {
+        self.cancel_search_debounce();
         let query = query.trim();
         if query.is_empty() {
             self.show_file_view();
@@ -2601,6 +2655,7 @@ impl AppState {
     }
 
     fn show_file_view(&self) {
+        self.cancel_search_debounce();
         self.cancel_search();
         self.stack.set_visible_child_name("files");
         self.search_open_folder_button.set_sensitive(false);
