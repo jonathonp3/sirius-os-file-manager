@@ -196,6 +196,9 @@ struct AppState {
     window: adw::ApplicationWindow,
     header_title: gtk::Label,
     location_entry: gtk::Entry,
+    location_stack: gtk::Stack,
+    location_toggle: gtk::ToggleButton,
+    breadcrumb_box: gtk::Box,
     back_button: gtk::Button,
     forward_button: gtk::Button,
     up_button: gtk::Button,
@@ -386,6 +389,22 @@ fn build_ui(application: &adw::Application) {
     let location_entry = gtk::Entry::new();
     location_entry.set_placeholder_text(Some("Enter a path or URI"));
     location_entry.set_hexpand(true);
+    let breadcrumb_box = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+    breadcrumb_box.set_hexpand(true);
+    breadcrumb_box.set_valign(gtk::Align::Center);
+    let breadcrumb_scroll = gtk::ScrolledWindow::builder()
+        .hscrollbar_policy(gtk::PolicyType::Automatic)
+        .vscrollbar_policy(gtk::PolicyType::Never)
+        .hexpand(true)
+        .child(&breadcrumb_box)
+        .build();
+    let location_stack = gtk::Stack::new();
+    location_stack.set_hexpand(true);
+    location_stack.add_named(&breadcrumb_scroll, Some("breadcrumbs"));
+    location_stack.add_named(&location_entry, Some("path"));
+    location_stack.set_visible_child_name("breadcrumbs");
+    let location_toggle = gtk::ToggleButton::with_label("Path");
+    location_toggle.set_tooltip_text(Some("Toggle breadcrumb and path entry (Ctrl+L)"));
     let search_entry = gtk::SearchEntry::new();
     search_entry.set_placeholder_text(Some("Search file contents"));
     search_entry.set_width_chars(24);
@@ -402,7 +421,8 @@ fn build_ui(application: &adw::Application) {
     location_box.set_margin_bottom(6);
     location_box.set_margin_start(8);
     location_box.set_margin_end(8);
-    location_box.append(&location_entry);
+    location_box.append(&location_stack);
+    location_box.append(&location_toggle);
     location_box.append(&search_entry);
     location_box.append(&case_button);
     location_box.append(&whole_button);
@@ -650,6 +670,9 @@ fn build_ui(application: &adw::Application) {
         window: window.clone(),
         header_title: header_title.clone(),
         location_entry: location_entry.clone(),
+        location_stack: location_stack.clone(),
+        location_toggle: location_toggle.clone(),
+        breadcrumb_box: breadcrumb_box.clone(),
         back_button: back_button.clone(),
         forward_button: forward_button.clone(),
         up_button: up_button.clone(),
@@ -892,6 +915,29 @@ fn build_ui(application: &adw::Application) {
             state.navigate_from_text(&entry.text());
         }
     });
+    let weak = Rc::downgrade(&state);
+    location_toggle.connect_toggled(move |button| {
+        if let Some(state) = weak.upgrade() {
+            if button.is_active() {
+                state.focus_location_entry();
+            } else {
+                state.location_stack.set_visible_child_name("breadcrumbs");
+            }
+        }
+    });
+    let weak = Rc::downgrade(&state);
+    let location_keys = gtk::EventControllerKey::new();
+    location_keys.connect_key_pressed(move |_, key, _, _| {
+        if key == gtk::gdk::Key::Escape {
+            if let Some(state) = weak.upgrade() {
+                state.location_toggle.set_active(false);
+            }
+            glib::Propagation::Stop
+        } else {
+            glib::Propagation::Proceed
+        }
+    });
+    location_entry.add_controller(location_keys);
     let weak = Rc::downgrade(&state);
     sidebar.connect_row_activated(move |_, row| {
         if let Some(state) = weak.upgrade() {
@@ -1161,6 +1207,12 @@ fn build_ui(application: &adw::Application) {
                 if let Some(state) = weak.upgrade() {
                     let active = !state.hidden_toggle.is_active();
                     state.hidden_toggle.set_active(active);
+                }
+                true
+            }
+            gtk::gdk::Key::l | gtk::gdk::Key::L => {
+                if let Some(state) = weak.upgrade() {
+                    state.edit_location();
                 }
                 true
             }
@@ -1462,6 +1514,7 @@ impl AppState {
         }
         self.current_file.replace(Some(file.clone()));
         self.update_location(&file);
+        self.location_toggle.set_active(false);
         self.load_directory(file);
     }
 
@@ -2289,6 +2342,58 @@ impl AppState {
         }
     }
 
+    fn focus_location_entry(&self) {
+        self.location_stack.set_visible_child_name("path");
+        self.location_entry.grab_focus();
+        let length = self.location_entry.text().chars().count() as i32;
+        self.location_entry.select_region(0, length);
+    }
+
+    fn edit_location(self: &Rc<Self>) {
+        if self.location_toggle.is_active() {
+            self.focus_location_entry();
+        } else {
+            self.location_toggle.set_active(true);
+        }
+    }
+
+    fn refresh_breadcrumbs(self: &Rc<Self>, file: &gio::File, title: &str) {
+        while let Some(child) = self.breadcrumb_box.first_child() {
+            self.breadcrumb_box.remove(&child);
+        }
+        let mut crumbs: Vec<(String, gio::File)> = Vec::new();
+        if let Some(path) = file.path() {
+            for (label, target) in breadcrumb_targets(&path, &glib::home_dir()) {
+                crumbs.push((label, gio::File::for_path(target)));
+            }
+        } else {
+            crumbs.push((title.to_string(), file.clone()));
+        }
+        for (index, (label, target)) in crumbs.into_iter().enumerate() {
+            if index > 0 {
+                let separator = gtk::Label::new(Some("/"));
+                separator.add_css_class("dim-label");
+                separator.set_margin_start(2);
+                separator.set_margin_end(2);
+                self.breadcrumb_box.append(&separator);
+            }
+            let button = gtk::Button::with_label(&label);
+            button.add_css_class("flat");
+            button.set_tooltip_text(Some(&target.uri()));
+            let weak = Rc::downgrade(self);
+            button.connect_clicked(move |_| {
+                if let Some(state) = weak.upgrade() {
+                    if needs_network_mount(&target.uri()) {
+                        state.connect_to_location(&target.uri(), None);
+                    } else {
+                        state.navigate_to(target.clone(), true);
+                    }
+                }
+            });
+            self.breadcrumb_box.append(&button);
+        }
+    }
+
     fn update_location(self: &Rc<Self>, file: &gio::File) {
         let uri = file.uri().to_string();
         let display = file
@@ -2307,6 +2412,7 @@ impl AppState {
                 .map(|name| name.to_string_lossy().to_string())
                 .unwrap_or_else(|| "File System".to_string()),
         };
+        self.refresh_breadcrumbs(file, &title);
         self.header_title.set_text(&title);
         self.window.set_title(Some(&format!("{title} — Vela")));
         self.up_button.set_sensitive(file.parent().is_some());
@@ -5406,6 +5512,30 @@ fn desktop_entry_available(desktop_id: &str) -> bool {
             .exists()
 }
 
+fn breadcrumb_targets(path: &Path, home: &Path) -> Vec<(String, PathBuf)> {
+    let mut crumbs = Vec::new();
+    if let Ok(relative) = path.strip_prefix(home) {
+        crumbs.push(("Home".to_string(), home.to_path_buf()));
+        let mut current = home.to_path_buf();
+        for component in relative.components() {
+            if let std::path::Component::Normal(part) = component {
+                current.push(part);
+                crumbs.push((part.to_string_lossy().to_string(), current.clone()));
+            }
+        }
+    } else {
+        crumbs.push(("File System".to_string(), PathBuf::from("/")));
+        let mut current = PathBuf::from("/");
+        for component in path.components() {
+            if let std::path::Component::Normal(part) = component {
+                current.push(part);
+                crumbs.push((part.to_string_lossy().to_string(), current.clone()));
+            }
+        }
+    }
+    crumbs
+}
+
 fn is_media_path(path: &std::path::Path) -> bool {
     let extension = path
         .extension()
@@ -6896,6 +7026,33 @@ mod tests {
             ]
         );
         std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn breadcrumbs_use_home_for_the_home_tree_and_file_system_elsewhere() {
+        let home = Path::new("/var/home/jonathon");
+        let crumbs = breadcrumb_targets(Path::new("/var/home/jonathon/Music/Albums"), home);
+        assert_eq!(
+            crumbs
+                .iter()
+                .map(|(label, _)| label.as_str())
+                .collect::<Vec<_>>(),
+            vec!["Home", "Music", "Albums"]
+        );
+        assert_eq!(crumbs[1].1, Path::new("/var/home/jonathon/Music"));
+        assert_eq!(
+            crumbs[2].1,
+            Path::new("/var/home/jonathon/Music/Albums")
+        );
+
+        let crumbs = breadcrumb_targets(Path::new("/etc/nginx"), home);
+        assert_eq!(
+            crumbs
+                .iter()
+                .map(|(label, _)| label.as_str())
+                .collect::<Vec<_>>(),
+            vec!["File System", "etc", "nginx"]
+        );
     }
 
     #[test]

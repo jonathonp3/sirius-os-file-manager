@@ -9,7 +9,7 @@ foundation.
 ### Window and navigation
 
 - [ ] Simple default interface with location bar, sidebar, and uncluttered file view
-- [ ] Breadcrumb location bar plus editable/URI location entry
+- [x] Breadcrumb location bar plus editable/URI location entry, with a Path toggle and Ctrl+L
 - [x] Back, forward, up, and reload
 - [x] Tabs, new tab, and close tab
 - [ ] Move tab

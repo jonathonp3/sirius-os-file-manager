@@ -21,6 +21,9 @@
   </categories>
   <url type="homepage">https://github.com/jonathonp3/sirius-os-file-manager</url>
   <releases>
+    <release version="0.1.47" date="2026-12-22">
+      <description><p>Add a Nautilus-style breadcrumb location bar with clickable path segments, a Path toggle, Ctrl+L editing, and an editable URI/path entry.</p></description>
+    </release>
     <release version="0.1.46" date="2026-12-22">
       <description><p>Launch Pictor without blocking Vela on inherited output pipes, preventing Vela from hanging when opening a folder or selection with Pictor.</p></description>
     </release>
