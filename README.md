@@ -12,7 +12,7 @@ naming pattern used by Pictor, Sagitta, and the other Sirius applications.
 - Binary: `vela`
 - Repository: `sirius-os-file-manager`
 
-**Download:** [Vela 0.1.45 AppImage](https://github.com/jonathonp3/sirius-os-file-manager/releases/download/latest/Vela-0.1.45.AppImage) · [Latest release](https://github.com/jonathonp3/sirius-os-file-manager/releases/tag/latest)
+**Download:** [Vela 0.1.46 AppImage](https://github.com/jonathonp3/sirius-os-file-manager/releases/download/latest/Vela-0.1.46.AppImage) · [Latest release](https://github.com/jonathonp3/sirius-os-file-manager/releases/tag/latest)
 
 ## Status
 

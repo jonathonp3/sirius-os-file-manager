@@ -5471,22 +5471,18 @@ fn launch_pictor_with_files(files: &[PathBuf]) -> Result<(), String> {
         "No installed Pictor desktop entry found; integrate Pictor with Gearlever first".to_string()
     })?;
     let gio = find_in_path("gio").ok_or_else(|| "gio is not available on PATH".to_string())?;
-    let output = std::process::Command::new(gio)
+    // Do not capture output here: the launched player can inherit the pipes
+    // and keep `gio launch` from reaching EOF, which would freeze Vela.
+    std::process::Command::new(gio)
         .arg("launch")
         .arg(&desktop)
         .args(files)
-        .output()
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn()
         .map_err(|error| format!("Could not launch Pictor: {error}"))?;
-    if output.status.success() {
-        Ok(())
-    } else {
-        let message = String::from_utf8_lossy(&output.stderr).trim().to_string();
-        Err(if message.is_empty() {
-            "Could not launch Pictor".to_string()
-        } else {
-            message
-        })
-    }
+    Ok(())
 }
 
 fn vela_desktop_id() -> Option<String> {

@@ -21,6 +21,9 @@
   </categories>
   <url type="homepage">https://github.com/jonathonp3/sirius-os-file-manager</url>
   <releases>
+    <release version="0.1.46" date="2026-12-22">
+      <description><p>Launch Pictor without blocking Vela on inherited output pipes, preventing Vela from hanging when opening a folder or selection with Pictor.</p></description>
+    </release>
     <release version="0.1.45" date="2026-12-22">
       <description><p>Add Open with Pictor for media selections and folders, resolving folder contents recursively into media files before launching Pictor.</p></description>
     </release>
