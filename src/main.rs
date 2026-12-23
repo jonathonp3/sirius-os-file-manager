@@ -76,6 +76,7 @@ struct FileEntry {
     file: gio::File,
     name: String,
     is_dir: bool,
+    is_hidden: bool,
     detail: String,
     size: String,
     modified: String,
@@ -5568,6 +5569,7 @@ fn file_entry(file: gio::File, info: gio::FileInfo) -> FileEntry {
         file,
         name,
         is_dir,
+        is_hidden: info.is_hidden(),
         detail,
         size,
         modified,
@@ -5656,7 +5658,11 @@ fn sort_entries(
 ) {
     entries.sort_by(|left, right| {
         let folder_order = if folders_first {
-            right.is_dir.cmp(&left.is_dir)
+            if left.is_dir != right.is_dir {
+                right.is_dir.cmp(&left.is_dir)
+            } else {
+                left.is_hidden.cmp(&right.is_hidden)
+            }
         } else {
             std::cmp::Ordering::Equal
         };
@@ -7320,6 +7326,7 @@ mod tests {
                 file: gio::File::for_path(name),
                 name: name.to_string(),
                 is_dir,
+                is_hidden: false,
                 detail: String::new(),
                 size: String::new(),
                 modified: String::new(),
@@ -7350,6 +7357,21 @@ mod tests {
         assert_eq!(
             entries.iter().map(|entry| entry.name.as_str()).collect::<Vec<_>>(),
             vec!["Folder", "alpha.txt", "beta.bin"]
+        );
+
+        let mut grouped = vec![
+            entry(".config", true, 0, 1),
+            entry("Music", true, 0, 2),
+            entry(".bashrc", false, 10, 3),
+            entry("notes.txt", false, 20, 4),
+        ];
+        for entry in &mut grouped {
+            entry.is_hidden = entry.name.starts_with('.');
+        }
+        sort_entries(&mut grouped, true, SortColumn::Name, false);
+        assert_eq!(
+            grouped.iter().map(|entry| entry.name.as_str()).collect::<Vec<_>>(),
+            vec!["Music", ".config", "notes.txt", ".bashrc"]
         );
     }
 
