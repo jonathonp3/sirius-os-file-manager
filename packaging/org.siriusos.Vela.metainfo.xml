@@ -21,6 +21,9 @@
   </categories>
   <url type="homepage">https://github.com/jonathonp3/sirius-os-file-manager</url>
   <releases>
+    <release version="0.1.51" date="2026-12-23">
+      <description><p>Embed the release version as X-AppImage-Version in the AppImage desktop entry so Gearlever shows the app version instead of a hash suffix.</p></description>
+    </release>
     <release version="0.1.50" date="2026-12-23">
       <description><p>With folders sorted first, place hidden directories after visible directories instead of at the top of the list.</p></description>
     </release>
