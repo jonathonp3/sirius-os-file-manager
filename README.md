@@ -12,7 +12,7 @@ naming pattern used by Pictor, Sagitta, and the other Sirius applications.
 - Binary: `vela`
 - Repository: `sirius-os-file-manager`
 
-**Download:** [Vela 0.1.48 AppImage](https://github.com/jonathonp3/sirius-os-file-manager/releases/download/latest/Vela-0.1.48.AppImage) · [Latest release](https://github.com/jonathonp3/sirius-os-file-manager/releases/tag/latest)
+**Download:** [Vela 0.1.49 AppImage](https://github.com/jonathonp3/sirius-os-file-manager/releases/download/latest/Vela-0.1.49.AppImage) · [Latest release](https://github.com/jonathonp3/sirius-os-file-manager/releases/tag/latest)
 
 ## Status
 
@@ -26,7 +26,7 @@ Early development. The initial 0.1 foundation currently provides:
 - Nautilus-style right-click file menu: Open, Open With, Open with Pictor, Cut, Copy, Move to, Copy to, Rename, Compress ZIP, Email, Trash, Delete Permanently, Properties, and Permissions
 - Open with Pictor resolves selected folders recursively into audio/video files before launching Pictor
 - Nautilus-like row spacing in the list view
-- Compact single-line file rows for Nautilus-like density
+- Compact single-line file rows with Name, Size, and Modified columns and clickable sorting
 - Dense icon grid with 64px icons at the default zoom, about 19 folders across on a full-size screen
 - Toggle icon view with `Ctrl+I`
 - Icon-view and list-view zoom: `Ctrl+-` smaller, `Ctrl+=` larger, `Ctrl+0` reset; list icons go up to 96px
@@ -48,7 +48,7 @@ Early development. The initial 0.1 foundation currently provides:
 - Settings option to set Vela as the default GNOME file manager
 - Settings option to set Columba as the default PDF viewer
 - Nextcloud connection help section in Settings
-- Right-click mount entries to Open, Unmount, or Eject
+- Right-click mount entries to Open, Unmount, or Eject; a successful unmount leaves the mounted folder and refreshes the sidebar
 - Connect to Server with protocol, server/IP, username, port, and path fields for SFTP, SMB/CIFS, FTP, WebDAV/WebDAVS, NFS, and Nextcloud
 - Nextcloud Desktop sync folders listed in the sidebar
 - Resizable sidebar with ellipsized labels when narrowed

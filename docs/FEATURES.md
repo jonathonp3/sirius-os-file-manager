@@ -21,7 +21,7 @@ foundation.
 
 - [x] Icon view
 - [x] Adjustable icon sizes in icon and list views with Ctrl+-, Ctrl+=, and Ctrl+0
-- [ ] Detailed list view with sortable columns
+- [x] Detailed list view with sortable Name, Size, and Modified columns
 - [ ] Sorting by name, type, size, modified time, and permissions
 - [x] Sort folders before files by default, with an optional toggle
 - [x] Double-click opens items; single-click selects; Enter opens the selection
@@ -87,6 +87,7 @@ foundation.
 ### Devices and mounts
 
 - [x] Mount, unmount, and eject drives
+- [x] Unmounting a mounted drive leaves its file list and refreshes the sidebar
 - [x] Mounted drives in sidebar with optional fstab-mount hiding
 - [ ] Removable media handling
 - [ ] MTP, camera, and iPhone/AFC devices when GVfs backends are installed

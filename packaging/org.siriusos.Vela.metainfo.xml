@@ -21,6 +21,9 @@
   </categories>
   <url type="homepage">https://github.com/jonathonp3/sirius-os-file-manager</url>
   <releases>
+    <release version="0.1.49" date="2026-12-23">
+      <description><p>Add Name, Size, and Modified columns with clickable sorting, and leave unmounted filesystems after a successful unmount so stale files no longer remain on screen.</p></description>
+    </release>
     <release version="0.1.48" date="2026-12-22">
       <description><p>Add Ctrl+F to focus search and start debounced content searches automatically while typing.</p></description>
     </release>

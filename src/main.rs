@@ -77,6 +77,10 @@ struct FileEntry {
     name: String,
     is_dir: bool,
     detail: String,
+    size: String,
+    modified: String,
+    size_bytes: u64,
+    modified_unix: i64,
     icon: Option<gio::Icon>,
 }
 
@@ -91,6 +95,13 @@ enum ConflictPolicy {
     Replace,
     Skip,
     KeepBoth,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum SortColumn {
+    Name,
+    Size,
+    Modified,
 }
 
 #[derive(Clone)]
@@ -213,6 +224,11 @@ struct AppState {
     history_index: Cell<usize>,
     show_hidden: Cell<bool>,
     folders_first: Cell<bool>,
+    sort_column: Cell<SortColumn>,
+    sort_reverse: Cell<bool>,
+    sort_name_label: gtk::Label,
+    sort_size_label: gtk::Label,
+    sort_modified_label: gtk::Label,
     status: gtk::Label,
     generation: Cell<u64>,
     stack: gtk::Stack,
@@ -453,12 +469,35 @@ fn build_ui(application: &adw::Application) {
     list_view.add_css_class("vela-file-list");
     list_view.set_vexpand(true);
     list_view.set_hexpand(true);
+    let (sort_name_button, sort_name_label) = sort_header_button("Name", 0.0, true);
+    let (sort_size_button, sort_size_label) = sort_header_button("Size", 1.0, false);
+    sort_size_button.set_size_request(100, -1);
+    let (sort_modified_button, sort_modified_label) =
+        sort_header_button("Modified", 0.0, false);
+    sort_modified_button.set_size_request(160, -1);
+    let sort_spacer = gtk::Label::new(None);
+    sort_spacer.set_size_request(24, -1);
+    let sort_header = gtk::Grid::new();
+    sort_header.set_column_spacing(10);
+    sort_header.set_margin_top(4);
+    sort_header.set_margin_bottom(4);
+    sort_header.set_margin_start(6);
+    sort_header.set_margin_end(6);
+    sort_header.attach(&sort_spacer, 0, 0, 1, 1);
+    sort_header.attach(&sort_name_button, 1, 0, 1, 1);
+    sort_header.attach(&sort_size_button, 2, 0, 1, 1);
+    sort_header.attach(&sort_modified_button, 3, 0, 1, 1);
     let list_scroll = gtk::ScrolledWindow::new();
     list_scroll.set_overlay_scrolling(false);
     list_scroll.set_policy(gtk::PolicyType::Automatic, gtk::PolicyType::Always);
     list_scroll.set_child(Some(&list_view));
     list_scroll.set_hexpand(true);
     list_scroll.set_vexpand(true);
+    let list_page = gtk::Box::new(gtk::Orientation::Vertical, 0);
+    list_page.set_hexpand(true);
+    list_page.set_vexpand(true);
+    list_page.append(&sort_header);
+    list_page.append(&list_scroll);
     let grid_view = gtk::GridView::new(Some(selection.clone()), Some(icon_grid_factory()));
     grid_view.set_single_click_activate(false);
     grid_view.set_min_columns(1);
@@ -474,7 +513,7 @@ fn build_ui(application: &adw::Application) {
     grid_scroll.set_hexpand(true);
     grid_scroll.set_vexpand(true);
     let file_view_stack = gtk::Stack::new();
-    file_view_stack.add_named(&list_scroll, Some("list"));
+    file_view_stack.add_named(&list_page, Some("list"));
     file_view_stack.add_named(&grid_scroll, Some("grid"));
     file_view_stack.set_visible_child_name(if settings.icon_view { "grid" } else { "list" });
     file_view_stack.set_hexpand(true);
@@ -688,6 +727,11 @@ fn build_ui(application: &adw::Application) {
         history_index: Cell::new(0),
         show_hidden: Cell::new(settings.show_hidden),
         folders_first: Cell::new(settings.folders_first),
+        sort_column: Cell::new(SortColumn::Name),
+        sort_reverse: Cell::new(false),
+        sort_name_label: sort_name_label.clone(),
+        sort_size_label: sort_size_label.clone(),
+        sort_modified_label: sort_modified_label.clone(),
         status: status.clone(),
         generation: Cell::new(0),
         stack: stack.clone(),
@@ -740,6 +784,12 @@ fn build_ui(application: &adw::Application) {
         search_cancel: RefCell::new(None),
         search_debounce: RefCell::new(None),
     });
+    wire_sort_headers(
+        &state,
+        &sort_name_button,
+        &sort_size_button,
+        &sort_modified_button,
+    );
 
     add_state_action(&window, "new-tab", &state, |state| state.new_tab());
     add_state_action(&window, "close-tab", &state, |state| {
@@ -2505,7 +2555,12 @@ impl AppState {
                             }
                         }
                     }
-                    sort_entries(&mut entries, state.folders_first.get());
+                    sort_entries(
+                        &mut entries,
+                        state.folders_first.get(),
+                        state.sort_column.get(),
+                        state.sort_reverse.get(),
+                    );
                     state.store.remove_all();
                     for entry in entries {
                         state.store.append(&BoxedAnyObject::new(entry));
@@ -2543,6 +2598,26 @@ impl AppState {
                 }
             }
         });
+    }
+
+    fn resort_store(self: &Rc<Self>) {
+        let mut entries: Vec<FileEntry> = (0..self.store.n_items())
+            .filter_map(|index| self.store.item(index))
+            .filter_map(|object| object.downcast::<BoxedAnyObject>().ok())
+            .map(|object| object.borrow::<FileEntry>().clone())
+            .collect();
+        sort_entries(
+            &mut entries,
+            self.folders_first.get(),
+            self.sort_column.get(),
+            self.sort_reverse.get(),
+        );
+        self.store.remove_all();
+        for entry in entries {
+            self.store.append(&BoxedAnyObject::new(entry));
+        }
+        self.status
+            .set_text(&format!("{} items", self.store.n_items()));
     }
 
     fn cancel_search_debounce(&self) {
@@ -3419,6 +3494,7 @@ impl AppState {
     fn unmount_mount(self: &Rc<Self>, mount: &gio::Mount, eject: bool) {
         let operation = gtk::MountOperation::new(Some(&self.window));
         let mount = mount.clone();
+        let root = mount.root();
         let weak = Rc::downgrade(self);
         glib::spawn_future_local(async move {
             let result = if eject {
@@ -3432,11 +3508,26 @@ impl AppState {
             };
             if let Some(state) = weak.upgrade() {
                 match result {
-                    Ok(()) => state.status.set_text(if eject {
-                        "Ejected drive"
-                    } else {
-                        "Unmounted drive"
-                    }),
+                    Ok(()) => {
+                        state.status.set_text(if eject {
+                            "Ejected drive"
+                        } else {
+                            "Unmounted drive"
+                        });
+                        state.refresh_sidebar();
+                        let current = state.current_file.borrow().clone();
+                        let on_mount = current.as_ref().is_some_and(|current| {
+                            match (current.path(), root.path()) {
+                                (Some(current), Some(root)) => {
+                                    current == root || current.starts_with(root)
+                                }
+                                _ => current.uri().as_str().starts_with(root.uri().as_str()),
+                            }
+                        });
+                        if on_mount {
+                            state.navigate_to(gio::File::for_path(glib::home_dir()), true);
+                        }
+                    }
                     Err(error) => state.status.set_text(&format!(
                         "Could not {} drive: {error}",
                         if eject { "eject" } else { "unmount" }
@@ -5208,21 +5299,23 @@ fn file_list_factory() -> gtk::SignalListItemFactory {
         row.set_margin_end(6);
         let icon = gtk::Image::new();
         icon.set_pixel_size(24);
-        let text = gtk::Box::new(gtk::Orientation::Horizontal, 8);
-        text.set_hexpand(true);
         let name = gtk::Label::new(None);
         name.set_xalign(0.0);
         name.set_hexpand(true);
         name.set_ellipsize(gtk::pango::EllipsizeMode::Middle);
-        let detail = gtk::Label::new(None);
-        detail.set_xalign(1.0);
-        detail.set_ellipsize(gtk::pango::EllipsizeMode::End);
-        detail.set_max_width_chars(28);
-        detail.add_css_class("dim-label");
-        text.append(&name);
-        text.append(&detail);
+        let size = gtk::Label::new(None);
+        size.set_xalign(1.0);
+        size.set_size_request(100, -1);
+        size.set_ellipsize(gtk::pango::EllipsizeMode::End);
+        let modified = gtk::Label::new(None);
+        modified.set_xalign(0.0);
+        modified.set_size_request(160, -1);
+        modified.set_ellipsize(gtk::pango::EllipsizeMode::End);
+        modified.add_css_class("dim-label");
         row.append(&icon);
-        row.append(&text);
+        row.append(&name);
+        row.append(&size);
+        row.append(&modified);
         list_item.set_child(Some(&row));
         list_item.set_activatable(true);
         attach_file_context_menu(&row, list_item);
@@ -5239,7 +5332,7 @@ fn file_list_factory() -> gtk::SignalListItemFactory {
             return;
         };
         let entry = object.borrow::<FileEntry>();
-        let Some((icon, name, detail)) = row_widgets(list_item) else {
+        let Some((icon, name, size, modified)) = row_widgets(list_item) else {
             return;
         };
         let zoom = CURRENT_APP
@@ -5255,7 +5348,8 @@ fn file_list_factory() -> gtk::SignalListItemFactory {
             icon.set_icon_name(Some("text-x-generic-symbolic"));
         }
         name.set_text(&entry.name);
-        detail.set_text(&entry.detail);
+        size.set_text(&entry.size);
+        modified.set_text(&entry.modified);
     });
     factory
 }
@@ -5406,13 +5500,15 @@ fn search_result_factory() -> gtk::SignalListItemFactory {
     factory
 }
 
-fn row_widgets(list_item: &gtk::ListItem) -> Option<(gtk::Image, gtk::Label, gtk::Label)> {
+fn row_widgets(
+    list_item: &gtk::ListItem,
+) -> Option<(gtk::Image, gtk::Label, gtk::Label, gtk::Label)> {
     let row = list_item.child()?.downcast::<gtk::Box>().ok()?;
     let icon = row.first_child()?.downcast::<gtk::Image>().ok()?;
-    let text = row.last_child()?.downcast::<gtk::Box>().ok()?;
-    let name = text.first_child()?.downcast::<gtk::Label>().ok()?;
-    let detail = text.last_child()?.downcast::<gtk::Label>().ok()?;
-    Some((icon, name, detail))
+    let name = icon.next_sibling()?.downcast::<gtk::Label>().ok()?;
+    let size = name.next_sibling()?.downcast::<gtk::Label>().ok()?;
+    let modified = size.next_sibling()?.downcast::<gtk::Label>().ok()?;
+    Some((icon, name, size, modified))
 }
 
 fn search_row_widgets(
@@ -5444,11 +5540,26 @@ fn file_entry(file: gio::File, info: gio::FileInfo) -> FileEntry {
             .unwrap_or_else(|| "File".to_string())
     };
     let mut detail = kind;
+    let size_bytes = if is_dir {
+        0
+    } else {
+        info.size().max(0) as u64
+    };
+    let size = if is_dir {
+        String::new()
+    } else {
+        format_size(info.size())
+    };
     if !is_dir {
         detail.push_str(" · ");
         detail.push_str(&format_size(info.size()));
     }
-    let modified = format_time(info.modification_date_time());
+    let modified_time = info.modification_date_time();
+    let modified_unix = modified_time
+        .as_ref()
+        .map(|value| value.to_unix())
+        .unwrap_or(0);
+    let modified = format_time(modified_time);
     if !modified.is_empty() {
         detail.push_str(" · ");
         detail.push_str(&modified);
@@ -5458,14 +5569,106 @@ fn file_entry(file: gio::File, info: gio::FileInfo) -> FileEntry {
         name,
         is_dir,
         detail,
+        size,
+        modified,
+        size_bytes,
+        modified_unix,
         icon: info.icon(),
     }
 }
 
-fn sort_entries(entries: &mut [FileEntry], folders_first: bool) {
-    entries.sort_by_cached_key(|entry| {
-        let folder_order = if folders_first { !entry.is_dir } else { false };
-        (folder_order, entry.name.to_lowercase())
+fn sort_header_button(
+    label: &str,
+    xalign: f32,
+    expand: bool,
+) -> (gtk::Button, gtk::Label) {
+    let text = gtk::Label::new(Some(label));
+    text.set_xalign(xalign);
+    text.set_hexpand(true);
+    text.set_halign(gtk::Align::Fill);
+    let button = gtk::Button::new();
+    button.set_child(Some(&text));
+    button.add_css_class("flat");
+    button.set_hexpand(expand);
+    (button, text)
+}
+
+fn sort_arrow(active: bool, reverse: bool) -> &'static str {
+    if !active {
+        ""
+    } else if reverse {
+        " ▼"
+    } else {
+        " ▲"
+    }
+}
+
+fn update_sort_labels(state: &AppState) {
+    let column = state.sort_column.get();
+    let reverse = state.sort_reverse.get();
+    state.sort_name_label.set_text(&format!(
+        "Name{}",
+        sort_arrow(column == SortColumn::Name, reverse)
+    ));
+    state.sort_size_label.set_text(&format!(
+        "Size{}",
+        sort_arrow(column == SortColumn::Size, reverse)
+    ));
+    state.sort_modified_label.set_text(&format!(
+        "Modified{}",
+        sort_arrow(column == SortColumn::Modified, reverse)
+    ));
+}
+
+fn set_sort_column(state: &Rc<AppState>, column: SortColumn) {
+    if state.sort_column.get() == column {
+        state.sort_reverse.set(!state.sort_reverse.get());
+    } else {
+        state.sort_column.set(column);
+        state
+            .sort_reverse
+            .set(column == SortColumn::Modified);
+    }
+    update_sort_labels(state);
+    state.resort_store();
+}
+
+fn wire_sort_headers(
+    state: &Rc<AppState>,
+    name: &gtk::Button,
+    size: &gtk::Button,
+    modified: &gtk::Button,
+) {
+    update_sort_labels(state);
+    let sort_name = state.clone();
+    name.connect_clicked(move |_| set_sort_column(&sort_name, SortColumn::Name));
+    let sort_size = state.clone();
+    size.connect_clicked(move |_| set_sort_column(&sort_size, SortColumn::Size));
+    let sort_modified = state.clone();
+    modified.connect_clicked(move |_| set_sort_column(&sort_modified, SortColumn::Modified));
+}
+
+fn sort_entries(
+    entries: &mut [FileEntry],
+    folders_first: bool,
+    column: SortColumn,
+    reverse: bool,
+) {
+    entries.sort_by(|left, right| {
+        let folder_order = if folders_first {
+            right.is_dir.cmp(&left.is_dir)
+        } else {
+            std::cmp::Ordering::Equal
+        };
+        let order = match column {
+            SortColumn::Name => left.name.to_lowercase().cmp(&right.name.to_lowercase()),
+            SortColumn::Size => left.size_bytes.cmp(&right.size_bytes),
+            SortColumn::Modified => left.modified_unix.cmp(&right.modified_unix),
+        };
+        let order = if reverse { order.reverse() } else { order };
+        folder_order
+            .then(order)
+            .then_with(|| left.name.to_lowercase().cmp(&right.name.to_lowercase()))
     });
 }
 
@@ -7107,6 +7310,46 @@ mod tests {
                 .map(|(label, _)| label.as_str())
                 .collect::<Vec<_>>(),
             vec!["File System", "etc", "nginx"]
+        );
+    }
+
+    #[test]
+    fn sorts_by_name_size_and_modified_with_direction() {
+        fn entry(name: &str, is_dir: bool, size: u64, modified: i64) -> FileEntry {
+            FileEntry {
+                file: gio::File::for_path(name),
+                name: name.to_string(),
+                is_dir,
+                detail: String::new(),
+                size: String::new(),
+                modified: String::new(),
+                size_bytes: size,
+                modified_unix: modified,
+                icon: None,
+            }
+        }
+
+        let mut entries = vec![
+            entry("Folder", true, 0, 5),
+            entry("alpha.txt", false, 100, 10),
+            entry("beta.bin", false, 300, 30),
+        ];
+        sort_entries(&mut entries, false, SortColumn::Modified, true);
+        assert_eq!(
+            entries.iter().map(|entry| entry.name.as_str()).collect::<Vec<_>>(),
+            vec!["beta.bin", "alpha.txt", "Folder"]
+        );
+
+        sort_entries(&mut entries, true, SortColumn::Modified, true);
+        assert_eq!(
+            entries.iter().map(|entry| entry.name.as_str()).collect::<Vec<_>>(),
+            vec!["Folder", "beta.bin", "alpha.txt"]
+        );
+
+        sort_entries(&mut entries, false, SortColumn::Size, false);
+        assert_eq!(
+            entries.iter().map(|entry| entry.name.as_str()).collect::<Vec<_>>(),
+            vec!["Folder", "alpha.txt", "beta.bin"]
         );
     }
 
