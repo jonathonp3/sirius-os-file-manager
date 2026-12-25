@@ -309,8 +309,12 @@ fn build_ui(application: &adw::Application) {
         }
     }
     let layout_provider = gtk::CssProvider::new();
-    layout_provider
-        .load_from_string("listview.vela-file-list > row { margin: 1px 6px; border-radius: 6px; }");
+    layout_provider.load_from_string(
+        "listview.vela-file-list > row { margin: 1px 6px; border-radius: 6px; }\n\
+         .vela-tab { border: 1px solid alpha(@window_fg_color, 0.25); border-radius: 6px; margin: 2px 3px; background-color: alpha(@window_fg_color, 0.04); }\n\
+         .vela-tab-active { border-color: alpha(@accent_color, 0.85); background-color: alpha(@accent_bg_color, 0.14); }\n\
+         .vela-tab > button:checked { background-color: alpha(@accent_bg_color, 0.18); }",
+    );
     if let Some(display) = gtk::gdk::Display::default() {
         gtk::style_context_add_provider_for_display(
             &display,
@@ -1469,6 +1473,10 @@ impl AppState {
             });
             let slot = gtk::Box::new(gtk::Orientation::Horizontal, 0);
             slot.add_css_class("linked");
+            slot.add_css_class("vela-tab");
+            if index == active {
+                slot.add_css_class("vela-tab-active");
+            }
             slot.append(&tab_button);
             slot.append(&close_button);
             self.tab_bar.append(&slot);
@@ -3059,8 +3067,13 @@ impl AppState {
         };
         let clipboard = display.clipboard();
         let uri_list = file_uri_list_payload(items);
+        let plain_paths = plain_paths_payload(items);
         let gnome_files = gnome_copied_files_payload(items, cut);
         let providers = [
+            gtk::gdk::ContentProvider::for_bytes(
+                "text/plain",
+                &glib::Bytes::from(plain_paths.as_bytes()),
+            ),
             gtk::gdk::ContentProvider::for_bytes(
                 "text/uri-list",
                 &glib::Bytes::from(uri_list.as_bytes()),
@@ -5259,11 +5272,17 @@ fn file_drag_provider(uris: &[String]) -> Option<gtk::gdk::ContentProvider> {
     let file_value = glib::Value::from(file_list);
     let file_provider = gtk::gdk::ContentProvider::for_value(&file_value);
     let uri_list = file_uri_list_payload(uris);
+    let plain_paths = plain_paths_payload(uris);
+    let plain_provider = gtk::gdk::ContentProvider::for_bytes(
+        "text/plain",
+        &glib::Bytes::from(plain_paths.as_bytes()),
+    );
     let uri_provider = gtk::gdk::ContentProvider::for_bytes(
         "text/uri-list",
         &glib::Bytes::from(uri_list.as_bytes()),
     );
     Some(gtk::gdk::ContentProvider::new_union(&[
+        plain_provider,
         uri_provider,
         file_provider,
     ]))
@@ -6246,6 +6265,19 @@ fn file_uri_list_payload(items: &[String]) -> String {
         .iter()
         .map(|uri| format!("{uri}\r\n"))
         .collect::<String>()
+}
+
+fn plain_paths_payload(items: &[String]) -> String {
+    items
+        .iter()
+        .map(|uri| {
+            gio::File::for_uri(uri)
+                .path()
+                .map(|path| path.display().to_string())
+                .unwrap_or_else(|| uri.clone())
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
 }
 
 fn gnome_copied_files_payload(items: &[String], cut: bool) -> String {
@@ -7462,6 +7494,19 @@ mod tests {
         assert_eq!(
             gnome_copied_files_payload(&items, true),
             "cut\nfile:///tmp/one\nfile:///tmp/two"
+        );
+    }
+
+    #[test]
+    fn plain_file_paths_are_published_for_terminals_and_editors() {
+        let items = vec![
+            "file:///tmp/one".to_string(),
+            "file:///tmp/a%20b".to_string(),
+            "https://example.test/file".to_string(),
+        ];
+        assert_eq!(
+            plain_paths_payload(&items),
+            "/tmp/one\n/tmp/a b\nhttps://example.test/file"
         );
     }
 
