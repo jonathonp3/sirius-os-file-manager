@@ -21,6 +21,9 @@
   </categories>
   <url type="homepage">https://github.com/jonathonp3/sirius-os-file-manager</url>
   <releases>
+    <release version="0.1.53" date="2026-12-26">
+      <description><p>Show copy and move operations in a Nautilus-style progress window with Cancel, completion confirmation, Done, and Open Destination.</p></description>
+    </release>
     <release version="0.1.52" date="2026-12-25">
       <description><p>Add visible borders to file-manager tabs and publish plain file paths alongside file references for terminal and text-editor paste and drag targets.</p></description>
     </release>

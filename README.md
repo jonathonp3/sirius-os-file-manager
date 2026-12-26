@@ -12,7 +12,7 @@ naming pattern used by Pictor, Sagitta, and the other Sirius applications.
 - Binary: `vela`
 - Repository: `sirius-os-file-manager`
 
-**Download:** [Vela 0.1.52 AppImage](https://github.com/jonathonp3/sirius-os-file-manager/releases/download/latest/Vela-0.1.52.AppImage) · [Latest release](https://github.com/jonathonp3/sirius-os-file-manager/releases/tag/latest)
+**Download:** [Vela 0.1.53 AppImage](https://github.com/jonathonp3/sirius-os-file-manager/releases/download/latest/Vela-0.1.53.AppImage) · [Latest release](https://github.com/jonathonp3/sirius-os-file-manager/releases/tag/latest)
 
 ## Status
 
@@ -64,7 +64,7 @@ Early development. The initial 0.1 foundation currently provides:
 - Copy/Cut publish file references and plain paths for terminals and text editors; Copy Path puts a path on the clipboard as text
 - Drag files and folders out of Vela into terminals and apps such as DeepSeek Harness, including plain-path data for terminal/text-editor targets
 - Multi-selection with keyboard shortcuts for common file actions
-- Queued copy/move operations with progress, cancellation, and skip/replace/keep-both conflict handling
+- Queued copy/move operations in a Nautilus-style progress window with cancellation, completion confirmation, Open Destination, and skip/replace/keep-both conflict handling
 - Context-menu Compress dialog with archive name, TAR (tar.xz) by default, ZIP, or encrypted ZIP, password confirmation, and a background status dialog
 - Built-in recursive content search with case, whole-word/partial, and regex toggles
 - Ctrl+F focuses search, and typing starts a debounced search automatically

@@ -259,10 +259,15 @@ struct AppState {
     operation_cancel: RefCell<Option<Arc<AtomicBool>>>,
     operation_gio_cancel: RefCell<Option<gio::Cancellable>>,
     operation_active: Cell<bool>,
-    operation_revealer: gtk::Revealer,
-    operation_label: gtk::Label,
+    operation_window: adw::Window,
+    operation_heading: gtk::Label,
+    operation_detail: gtk::Label,
     operation_progress: gtk::ProgressBar,
     operation_cancel_button: gtk::Button,
+    operation_done_button: gtk::Button,
+    operation_open_button: gtk::Button,
+    operation_destination: RefCell<Option<gio::File>>,
+    operation_cut: Cell<bool>,
     tabs: RefCell<Vec<BrowserTab>>,
     active_tab: Cell<usize>,
     tab_bar: gtk::Box,
@@ -665,32 +670,52 @@ fn build_ui(application: &adw::Application) {
     status.set_margin_end(10);
     status.add_css_class("dim-label");
 
-    let operation_label = gtk::Label::new(None);
-    operation_label.set_xalign(0.0);
-    operation_label.set_ellipsize(gtk::pango::EllipsizeMode::End);
-    operation_label.set_hexpand(true);
+    let operation_window = adw::Window::builder()
+        .application(application)
+        .title("File Operations")
+        .transient_for(&window)
+        .modal(false)
+        .default_width(460)
+        .build();
+    let operation_heading = gtk::Label::new(None);
+    operation_heading.set_xalign(0.0);
+    operation_heading.add_css_class("title");
+    let operation_detail = gtk::Label::new(None);
+    operation_detail.set_xalign(0.0);
+    operation_detail.set_wrap(true);
+    operation_detail.add_css_class("dim-label");
     let operation_progress = gtk::ProgressBar::new();
-    operation_progress.set_valign(gtk::Align::Center);
     operation_progress.set_hexpand(true);
     let operation_cancel_button = gtk::Button::with_label("Cancel");
-    let operation_row = gtk::Box::new(gtk::Orientation::Horizontal, 6);
-    operation_row.set_margin_top(4);
-    operation_row.set_margin_bottom(4);
-    operation_row.set_margin_start(10);
-    operation_row.set_margin_end(10);
-    operation_row.append(&operation_label);
-    operation_row.append(&operation_progress);
-    operation_row.append(&operation_cancel_button);
-    let operation_revealer = gtk::Revealer::new();
-    operation_revealer.set_transition_type(gtk::RevealerTransitionType::SlideUp);
-    operation_revealer.set_reveal_child(false);
-    operation_revealer.set_child(Some(&operation_row));
+    let operation_done_button = gtk::Button::with_label("Done");
+    operation_done_button.add_css_class("suggested-action");
+    operation_done_button.set_visible(false);
+    let operation_open_button = gtk::Button::with_label("Open Destination");
+    operation_open_button.set_visible(false);
+    let operation_buttons = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+    operation_buttons.set_halign(gtk::Align::End);
+    operation_buttons.append(&operation_cancel_button);
+    operation_buttons.append(&operation_open_button);
+    operation_buttons.append(&operation_done_button);
+    let operation_content = gtk::Box::new(gtk::Orientation::Vertical, 12);
+    operation_content.set_margin_top(18);
+    operation_content.set_margin_bottom(18);
+    operation_content.set_margin_start(18);
+    operation_content.set_margin_end(18);
+    operation_content.append(&operation_heading);
+    operation_content.append(&operation_detail);
+    operation_content.append(&operation_progress);
+    operation_content.append(&operation_buttons);
+    let operation_header = adw::HeaderBar::new();
+    let operation_toolbar = adw::ToolbarView::new();
+    operation_toolbar.add_top_bar(&operation_header);
+    operation_toolbar.set_content(Some(&operation_content));
+    operation_window.set_content(Some(&operation_toolbar));
 
     let content = gtk::Box::new(gtk::Orientation::Vertical, 0);
     content.append(&tab_scroll);
     content.append(&location_box);
     content.append(&paned);
-    content.append(&operation_revealer);
     content.append(&status);
 
     let toolbar = adw::ToolbarView::new();
@@ -766,10 +791,15 @@ fn build_ui(application: &adw::Application) {
         operation_cancel: RefCell::new(None),
         operation_gio_cancel: RefCell::new(None),
         operation_active: Cell::new(false),
-        operation_revealer,
-        operation_label,
-        operation_progress,
+        operation_window: operation_window.clone(),
+        operation_heading: operation_heading.clone(),
+        operation_detail: operation_detail.clone(),
+        operation_progress: operation_progress.clone(),
         operation_cancel_button: operation_cancel_button.clone(),
+        operation_done_button: operation_done_button.clone(),
+        operation_open_button: operation_open_button.clone(),
+        operation_destination: RefCell::new(None),
+        operation_cut: Cell::new(false),
         tabs: RefCell::new(initial_tabs),
         active_tab: Cell::new(0),
         tab_bar: tab_bar.clone(),
@@ -926,6 +956,28 @@ fn build_ui(application: &adw::Application) {
         if let Some(state) = weak.upgrade() {
             state.request_operation_cancel();
         }
+    });
+    let weak = Rc::downgrade(&state);
+    operation_done_button.connect_clicked(move |_| {
+        if let Some(state) = weak.upgrade() {
+            state.hide_operation_window();
+        }
+    });
+    let weak = Rc::downgrade(&state);
+    operation_open_button.connect_clicked(move |_| {
+        if let Some(state) = weak.upgrade() {
+            if let Some(destination) = state.operation_destination.borrow().clone() {
+                state.hide_operation_window();
+                state.navigate_to(destination, true);
+            }
+        }
+    });
+    let weak = Rc::downgrade(&state);
+    operation_window.connect_close_request(move |_| {
+        if let Some(state) = weak.upgrade() {
+            state.hide_operation_window();
+        }
+        glib::Propagation::Stop
     });
     let weak = Rc::downgrade(&state);
     glib::timeout_add_local(std::time::Duration::from_millis(50), move || {
@@ -4465,6 +4517,10 @@ impl AppState {
         self.start_operation(job);
     }
 
+    fn hide_operation_window(&self) {
+        self.operation_window.set_visible(false);
+    }
+
     fn start_operation(self: &Rc<Self>, job: OperationJob) {
         self.operation_active.set(true);
         let cancel = Arc::new(AtomicBool::new(false));
@@ -4473,10 +4529,28 @@ impl AppState {
         *self.operation_gio_cancel.borrow_mut() = Some(gio_cancel.clone());
         let (sender, receiver) = mpsc::channel();
         *self.operation_rx.borrow_mut() = Some(receiver);
-        self.operation_revealer.set_reveal_child(true);
-        self.operation_label.set_text("Preparing file operation…");
+        let (cut, destination) = match &job {
+            OperationJob::Local(request) => (
+                request.cut,
+                gio::File::for_path(&request.destination),
+            ),
+            OperationJob::Remote(request) => (
+                request.cut,
+                gio::File::for_uri(&request.destination),
+            ),
+        };
+        self.operation_cut.set(cut);
+        self.operation_destination.replace(Some(destination));
+        let action = if cut { "Move" } else { "Copy" };
+        self.operation_heading
+            .set_text(&format!("{action}ing files"));
+        self.operation_detail.set_text("Preparing file operation…");
         self.operation_progress.set_fraction(0.0);
+        self.operation_cancel_button.set_visible(true);
         self.operation_cancel_button.set_sensitive(true);
+        self.operation_done_button.set_visible(false);
+        self.operation_open_button.set_visible(false);
+        self.operation_window.present();
         std::thread::spawn(move || run_job(job, cancel, gio_cancel, sender));
     }
 
@@ -4488,7 +4562,7 @@ impl AppState {
             cancel.cancel();
         }
         self.operation_cancel_button.set_sensitive(false);
-        self.operation_label.set_text("Cancelling…");
+        self.operation_detail.set_text("Cancelling…");
     }
 
     fn handle_operation_event(self: &Rc<Self>, event: OperationEvent) {
@@ -4502,7 +4576,7 @@ impl AppState {
                     self.operation_progress
                         .set_fraction(completed as f64 / total as f64);
                 }
-                self.operation_label
+                self.operation_detail
                     .set_text(&format!("{current} — {completed}/{total}"));
             }
             OperationEvent::Finished {
@@ -4539,12 +4613,34 @@ impl AppState {
                 if let Some(undo) = undo {
                     self.push_undo(undo);
                 }
-                self.status.set_text(&parts.join(" · "));
+                let summary = parts.join(" · ");
+                self.status.set_text(&summary);
                 let next = self.operation_queue.borrow_mut().pop_front();
                 if let Some(next) = next {
                     self.start_operation(next);
                 } else {
-                    self.operation_revealer.set_reveal_child(false);
+                    let action = if self.operation_cut.get() {
+                        "Move"
+                    } else {
+                        "Copy"
+                    };
+                    let heading = if cancelled {
+                        format!("{action} cancelled")
+                    } else if errors.is_empty() {
+                        format!("{action} complete")
+                    } else {
+                        format!("{action} finished with errors")
+                    };
+                    self.operation_heading.set_text(&heading);
+                    self.operation_detail.set_text(&summary);
+                    if !cancelled && errors.is_empty() {
+                        self.operation_progress.set_fraction(1.0);
+                    }
+                    self.operation_cancel_button.set_visible(false);
+                    self.operation_done_button.set_visible(true);
+                    self.operation_open_button
+                        .set_visible(self.operation_destination.borrow().is_some());
+                    self.operation_window.present();
                 }
                 self.reload_current();
             }

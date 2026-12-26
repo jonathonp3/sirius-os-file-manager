@@ -64,7 +64,7 @@ foundation.
 
 ### Reliability
 
-- [x] Operation queue with progress and cancellation for copy/move
+- [x] Operation window with progress, cancellation, completion confirmation, and Open Destination for copy/move
 - [x] Overwrite/skip/keep-both conflict handling
 - [x] Cross-filesystem move handling
 - [ ] Explicit symlink and permission policy
