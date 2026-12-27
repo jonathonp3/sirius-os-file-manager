@@ -9,9 +9,9 @@ foundation.
 ### Window and navigation
 
 - [ ] Simple default interface with location bar, sidebar, and uncluttered file view
-- [x] Breadcrumb location bar plus editable/URI location entry, with a Path toggle and Ctrl+L
+- [x] GNOME Files-style header with home-icon breadcrumbs, editable/URI location entry, an icon path toggle, and Ctrl+L
 - [x] Back, forward, up, and reload
-- [x] Tabs, new tab, and close tab
+- [x] GNOME AdwTabBar tabs with new tab and close tab
 - [ ] Move tab
 - [ ] Open in new tab/window
 - [ ] Keyboard-first navigation and focus order
@@ -76,7 +76,7 @@ foundation.
 
 - [x] Filename search in the current location with file-type and modified-date filters
 - [x] Content search with case-sensitive, whole-word/partial, and regex options
-- [x] Ctrl+F focuses search and typing runs a debounced search automatically
+- [x] Search toggle and Ctrl+F reveal a narrow header search entry; typing runs a debounced search automatically
 - [x] Search progress and cancellation for long scans
 - [x] Configurable maximum file size for content search
 - [x] Search scope selector: current folder, Home, Desktop, Documents, Downloads

@@ -12,15 +12,15 @@ naming pattern used by Pictor, Sagitta, and the other Sirius applications.
 - Binary: `vela`
 - Repository: `sirius-os-file-manager`
 
-**Download:** [Vela 0.1.53 AppImage](https://github.com/jonathonp3/sirius-os-file-manager/releases/download/latest/Vela-0.1.53.AppImage) · [Latest release](https://github.com/jonathonp3/sirius-os-file-manager/releases/tag/latest)
+**Download:** [Vela 0.1.54 AppImage](https://github.com/jonathonp3/sirius-os-file-manager/releases/download/latest/Vela-0.1.54.AppImage) · [Latest release](https://github.com/jonathonp3/sirius-os-file-manager/releases/tag/latest)
 
 ## Status
 
 Early development. The initial 0.1 foundation currently provides:
 
-- Native GTK4/libadwaita window with sidebar and a Nautilus-style breadcrumb location bar that toggles to an editable full path with Ctrl+L or the Path button
+- Native GTK4/libadwaita window with sidebar and a GNOME Files-style header: home-icon breadcrumbs, editable path, icon-only path toggle, narrow search entry, search-options popover, and search toggle
 - Async GIO/GVfs directory loading with back, forward, up, and reload
-- Tabs with visible borders, per-tab navigate history, tab strip, New Tab (Ctrl+T), and Close Tab (Ctrl+W)
+- GNOME AdwTabBar tabs with per-tab navigate history, New Tab (Ctrl+T), and Close Tab (Ctrl+W)
 - Detailed list and icon views sharing the same file model and multi-selection
 - AppImage packaging and GitHub latest-release workflow for Gearlever
 - Nautilus-style right-click file menu: Open, Open With, Open with Pictor, Cut, Copy, Move to, Copy to, Rename, Compress ZIP, Email, Trash, Delete Permanently, Properties, and Permissions

@@ -150,6 +150,8 @@ struct BrowserTab {
     title: String,
     history: Vec<String>,
     history_index: usize,
+    page: adw::TabPage,
+    body: gtk::Box,
 }
 
 #[derive(Clone, Copy)]
@@ -234,6 +236,7 @@ struct AppState {
     generation: Cell<u64>,
     stack: gtk::Stack,
     search_entry: gtk::SearchEntry,
+    search_toggle: gtk::ToggleButton,
     search_store: gio::ListStore,
     search_selection: gtk::SingleSelection,
     search_open_folder_button: gtk::Button,
@@ -270,7 +273,8 @@ struct AppState {
     operation_cut: Cell<bool>,
     tabs: RefCell<Vec<BrowserTab>>,
     active_tab: Cell<usize>,
-    tab_bar: gtk::Box,
+    tab_view: adw::TabView,
+    selecting_tab: Cell<bool>,
     sidebar: gtk::ListBox,
     volume_monitor: gio::VolumeMonitor,
     bookmarks: RefCell<BookmarkStore>,
@@ -315,10 +319,7 @@ fn build_ui(application: &adw::Application) {
     }
     let layout_provider = gtk::CssProvider::new();
     layout_provider.load_from_string(
-        "listview.vela-file-list > row { margin: 1px 6px; border-radius: 6px; }\n\
-         .vela-tab { border: 1px solid alpha(@window_fg_color, 0.25); border-radius: 6px; margin: 2px 3px; background-color: alpha(@window_fg_color, 0.04); }\n\
-         .vela-tab-active { border-color: alpha(@accent_color, 0.85); background-color: alpha(@accent_bg_color, 0.14); }\n\
-         .vela-tab > button:checked { background-color: alpha(@accent_bg_color, 0.18); }",
+        "listview.vela-file-list > row { margin: 1px 6px; border-radius: 6px; }",
     );
     if let Some(display) = gtk::gdk::Display::default() {
         gtk::style_context_add_provider_for_display(
@@ -346,7 +347,6 @@ fn build_ui(application: &adw::Application) {
     header_title.add_css_class("title");
     header_title.set_ellipsize(gtk::pango::EllipsizeMode::End);
     header_title.set_max_width_chars(32);
-    header.set_title_widget(Some(&header_title));
     header.pack_start(&back_button);
     header.pack_start(&forward_button);
     header.pack_start(&up_button);
@@ -430,30 +430,52 @@ fn build_ui(application: &adw::Application) {
     location_stack.add_named(&breadcrumb_scroll, Some("breadcrumbs"));
     location_stack.add_named(&location_entry, Some("path"));
     location_stack.set_visible_child_name("breadcrumbs");
-    let location_toggle = gtk::ToggleButton::with_label("Path");
-    location_toggle.set_tooltip_text(Some("Toggle breadcrumb and path entry (Ctrl+L)"));
+    let location_toggle = gtk::ToggleButton::new();
+    location_toggle.set_icon_name("document-edit-symbolic");
+    location_toggle.set_tooltip_text(Some("Edit location (Ctrl+L)"));
+    location_toggle.add_css_class("flat");
     let search_entry = gtk::SearchEntry::new();
-    search_entry.set_placeholder_text(Some("Search file contents (Ctrl+F)"));
-    search_entry.set_width_chars(24);
+    search_entry.set_placeholder_text(Some("Search"));
+    search_entry.set_width_chars(20);
     search_entry.set_tooltip_text(Some("Search file contents recursively in this folder"));
-    let case_button = gtk::ToggleButton::with_label("Aa");
+    let case_button = gtk::CheckButton::with_label("Match case");
     case_button.set_tooltip_text(Some("Match case"));
-    let whole_button = gtk::ToggleButton::with_label("W");
+    let whole_button = gtk::CheckButton::with_label("Whole word");
     whole_button.set_tooltip_text(Some("Whole word"));
     whole_button.set_active(true);
-    let regex_button = gtk::ToggleButton::with_label(".*");
+    let regex_button = gtk::CheckButton::with_label("Regular expression");
     regex_button.set_tooltip_text(Some("Regular expression"));
-    let location_box = gtk::Box::new(gtk::Orientation::Horizontal, 0);
-    location_box.set_margin_top(6);
-    location_box.set_margin_bottom(6);
-    location_box.set_margin_start(8);
-    location_box.set_margin_end(8);
-    location_box.append(&location_stack);
-    location_box.append(&location_toggle);
-    location_box.append(&search_entry);
-    location_box.append(&case_button);
-    location_box.append(&whole_button);
-    location_box.append(&regex_button);
+    let search_options_box = gtk::Box::new(gtk::Orientation::Vertical, 6);
+    search_options_box.set_margin_top(10);
+    search_options_box.set_margin_bottom(10);
+    search_options_box.set_margin_start(10);
+    search_options_box.set_margin_end(10);
+    search_options_box.append(&case_button);
+    search_options_box.append(&whole_button);
+    search_options_box.append(&regex_button);
+    let search_options_popover = gtk::Popover::new();
+    search_options_popover.set_child(Some(&search_options_box));
+    let search_options_button = gtk::MenuButton::new();
+    search_options_button.set_icon_name("emblem-system-symbolic");
+    search_options_button.set_tooltip_text(Some("Search options"));
+    search_options_button.set_direction(gtk::ArrowType::Up);
+    search_options_button.set_popover(Some(&search_options_popover));
+    search_options_button.add_css_class("flat");
+    let search_toggle = gtk::ToggleButton::new();
+    search_toggle.set_icon_name("system-search-symbolic");
+    search_toggle.set_tooltip_text(Some("Search files (Ctrl+F)"));
+    search_toggle.add_css_class("flat");
+    let search_title_box = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+    search_title_box.set_halign(gtk::Align::Center);
+    search_title_box.append(&search_entry);
+    search_title_box.append(&search_options_button);
+    location_stack.add_named(&search_title_box, Some("search"));
+    let title_box = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+    title_box.set_hexpand(true);
+    title_box.append(&location_stack);
+    title_box.append(&location_toggle);
+    title_box.append(&search_toggle);
+    header.set_title_widget(Some(&title_box));
 
     let sidebar = gtk::ListBox::new();
     sidebar.add_css_class("navigation-sidebar");
@@ -644,23 +666,23 @@ fn build_ui(application: &adw::Application) {
     stack.set_hexpand(true);
     stack.set_vexpand(true);
 
+    let tab_view = adw::TabView::new();
+    tab_view.set_hexpand(true);
+    tab_view.set_vexpand(true);
+    let tab_bar = adw::TabBar::new();
+    tab_bar.set_view(Some(&tab_view));
+    let new_tab_button = gtk::Button::from_icon_name("list-add-symbolic");
+    new_tab_button.add_css_class("flat");
+    new_tab_button.set_tooltip_text(Some("New tab"));
+    tab_bar.set_end_action_widget(Some(&new_tab_button));
+
     let paned = gtk::Paned::new(gtk::Orientation::Horizontal);
     paned.set_start_child(Some(&sidebar_scroll));
-    paned.set_end_child(Some(&stack));
+    paned.set_end_child(Some(&tab_view));
     paned.set_position(220);
     paned.set_resize_start_child(true);
     paned.set_shrink_start_child(true);
     paned.set_vexpand(true);
-
-    let tab_bar = gtk::Box::new(gtk::Orientation::Horizontal, 2);
-    tab_bar.set_margin_top(4);
-    tab_bar.set_margin_bottom(4);
-    tab_bar.set_margin_start(8);
-    tab_bar.set_margin_end(8);
-    let tab_scroll = gtk::ScrolledWindow::new();
-    tab_scroll.set_policy(gtk::PolicyType::Automatic, gtk::PolicyType::Never);
-    tab_scroll.set_child(Some(&tab_bar));
-    tab_scroll.set_size_request(-1, 38);
 
     let status = gtk::Label::new(Some("Ready"));
     status.set_xalign(0.0);
@@ -713,22 +735,32 @@ fn build_ui(application: &adw::Application) {
     operation_window.set_content(Some(&operation_toolbar));
 
     let content = gtk::Box::new(gtk::Orientation::Vertical, 0);
-    content.append(&tab_scroll);
-    content.append(&location_box);
     content.append(&paned);
     content.append(&status);
 
     let toolbar = adw::ToolbarView::new();
     toolbar.add_top_bar(&header);
+    toolbar.add_top_bar(&tab_bar);
     toolbar.set_content(Some(&content));
     window.set_content(Some(&toolbar));
 
     let home_file = gio::File::for_path(glib::home_dir());
+    let initial_body = gtk::Box::new(gtk::Orientation::Vertical, 0);
+    initial_body.set_hexpand(true);
+    initial_body.set_vexpand(true);
+    initial_body.append(&stack);
+    let initial_page = tab_view.append(&initial_body);
+    initial_page.set_title("Home");
+    initial_page.set_tooltip(&home_file.uri());
+    initial_page.set_icon(Some(&gio::ThemedIcon::new("go-home-symbolic")));
+    tab_view.set_selected_page(&initial_page);
     let initial_tabs = vec![BrowserTab {
         uri: home_file.uri().to_string(),
         title: "Home".to_string(),
         history: Vec::new(),
         history_index: 0,
+        page: initial_page,
+        body: initial_body,
     }];
     let initial_icon_zoom = settings
         .icon_zoom
@@ -766,6 +798,7 @@ fn build_ui(application: &adw::Application) {
         generation: Cell::new(0),
         stack: stack.clone(),
         search_entry: search_entry.clone(),
+        search_toggle: search_toggle.clone(),
         search_store,
         search_selection,
         search_open_folder_button,
@@ -802,7 +835,8 @@ fn build_ui(application: &adw::Application) {
         operation_cut: Cell::new(false),
         tabs: RefCell::new(initial_tabs),
         active_tab: Cell::new(0),
-        tab_bar: tab_bar.clone(),
+        tab_view: tab_view.clone(),
+        selecting_tab: Cell::new(false),
         sidebar: sidebar.clone(),
         volume_monitor: gio::VolumeMonitor::get(),
         bookmarks: RefCell::new(bookmarks),
@@ -818,6 +852,32 @@ fn build_ui(application: &adw::Application) {
         search_rx: RefCell::new(None),
         search_cancel: RefCell::new(None),
         search_debounce: RefCell::new(None),
+    });
+    let weak = Rc::downgrade(&state);
+    new_tab_button.connect_clicked(move |_| {
+        if let Some(state) = weak.upgrade() {
+            state.new_tab();
+        }
+    });
+    let weak = Rc::downgrade(&state);
+    state.tab_view.connect_selected_page_notify(move |_| {
+        if let Some(state) = weak.upgrade() {
+            state.on_selected_page_changed();
+        }
+    });
+    let weak = Rc::downgrade(&state);
+    state.tab_view.connect_close_page(move |view, page| {
+        if let Some(state) = weak.upgrade() {
+            state.handle_close_page(view, page)
+        } else {
+            glib::Propagation::Stop
+        }
+    });
+    let weak = Rc::downgrade(&state);
+    state.tab_view.connect_page_reordered(move |_, _, _| {
+        if let Some(state) = weak.upgrade() {
+            state.sync_tab_order();
+        }
     });
     wire_sort_headers(
         &state,
@@ -1028,9 +1088,37 @@ fn build_ui(application: &adw::Application) {
     location_toggle.connect_toggled(move |button| {
         if let Some(state) = weak.upgrade() {
             if button.is_active() {
+                if state.search_toggle.is_active() {
+                    state.search_toggle.set_active(false);
+                }
                 state.focus_location_entry();
-            } else {
+            } else if !state.search_toggle.is_active() {
                 state.location_stack.set_visible_child_name("breadcrumbs");
+            }
+        }
+    });
+    let weak = Rc::downgrade(&state);
+    search_toggle.connect_toggled(move |button| {
+        if let Some(state) = weak.upgrade() {
+            if button.is_active() {
+                if state.location_toggle.is_active() {
+                    state.location_toggle.set_active(false);
+                }
+                state.location_stack.set_visible_child_name("search");
+                state.search_entry.grab_focus();
+            } else {
+                state.cancel_search_debounce();
+                state.cancel_search();
+                if !state.search_entry.text().is_empty() {
+                    state.search_entry.set_text("");
+                }
+                state.show_file_view();
+                let page = if state.location_toggle.is_active() {
+                    "path"
+                } else {
+                    "breadcrumbs"
+                };
+                state.location_stack.set_visible_child_name(page);
             }
         }
     });
@@ -1147,8 +1235,7 @@ fn build_ui(application: &adw::Application) {
     let weak = Rc::downgrade(&state);
     search_entry.connect_stop_search(move |_| {
         if let Some(state) = weak.upgrade() {
-            state.cancel_search_debounce();
-            state.show_file_view();
+            state.search_toggle.set_active(false);
         }
     });
     let weak = Rc::downgrade(&state);
@@ -1480,13 +1567,7 @@ impl AppState {
         let history_index = self.history_index.get();
         let mut tabs = self.tabs.borrow_mut();
         if tabs.is_empty() {
-            tabs.push(BrowserTab {
-                uri: uri.clone(),
-                title: title.clone(),
-                history: history.clone(),
-                history_index,
-            });
-            self.active_tab.set(0);
+            return;
         }
         let index = self.active_tab.get().min(tabs.len().saturating_sub(1));
         self.active_tab.set(index);
@@ -1498,51 +1579,58 @@ impl AppState {
     }
 
     fn refresh_tab_bar(self: &Rc<Self>) {
-        while let Some(child) = self.tab_bar.first_child() {
-            self.tab_bar.remove(&child);
-        }
         let tabs = self.tabs.borrow().clone();
-        let active = self.active_tab.get();
-        for (index, tab) in tabs.iter().enumerate() {
-            let tab_button = gtk::ToggleButton::with_label(&tab.title);
-            tab_button.add_css_class("flat");
-            tab_button.set_active(index == active);
-            tab_button.set_tooltip_text(Some(&tab.uri));
-            let weak = Rc::downgrade(self);
-            tab_button.connect_clicked(move |_| {
-                if let Some(state) = weak.upgrade() {
-                    state.activate_tab(index);
-                }
-            });
-            let close_button = gtk::Button::from_icon_name("window-close-symbolic");
-            close_button.add_css_class("flat");
-            close_button.set_tooltip_text(Some("Close tab"));
-            let weak = Rc::downgrade(self);
-            close_button.connect_clicked(move |_| {
-                if let Some(state) = weak.upgrade() {
-                    state.close_tab(index);
-                }
-            });
-            let slot = gtk::Box::new(gtk::Orientation::Horizontal, 0);
-            slot.add_css_class("linked");
-            slot.add_css_class("vela-tab");
-            if index == active {
-                slot.add_css_class("vela-tab-active");
-            }
-            slot.append(&tab_button);
-            slot.append(&close_button);
-            self.tab_bar.append(&slot);
+        let active = self.active_tab.get().min(tabs.len().saturating_sub(1));
+        let home_uri = gio::File::for_path(glib::home_dir()).uri().to_string();
+        for tab in &tabs {
+            tab.page.set_title(&tab.title);
+            tab.page.set_tooltip(&tab.uri);
+            let icon = if tab.uri == home_uri {
+                "go-home-symbolic"
+            } else {
+                "folder-symbolic"
+            };
+            tab.page.set_icon(Some(&gio::ThemedIcon::new(icon)));
         }
-        let new_button = gtk::Button::from_icon_name("list-add-symbolic");
-        new_button.add_css_class("flat");
-        new_button.set_tooltip_text(Some("New tab"));
-        let weak = Rc::downgrade(self);
-        new_button.connect_clicked(move |_| {
-            if let Some(state) = weak.upgrade() {
-                state.new_tab();
+        if let Some(tab) = tabs.get(active) {
+            self.selecting_tab.set(true);
+            self.tab_view.set_selected_page(&tab.page);
+            self.selecting_tab.set(false);
+        }
+    }
+
+    fn attach_tab_content(&self, body: &gtk::Box) {
+        self.stack.unparent();
+        body.append(&self.stack);
+    }
+
+    fn on_selected_page_changed(self: &Rc<Self>) {
+        if self.selecting_tab.get() {
+            return;
+        }
+        let Some(page) = self.tab_view.selected_page() else {
+            return;
+        };
+        let index = {
+            let tabs = self.tabs.borrow();
+            tabs.iter().position(|tab| tab.page == page)
+        };
+        if let Some(index) = index {
+            if index != self.active_tab.get() {
+                self.activate_tab(index);
             }
-        });
-        self.tab_bar.append(&new_button);
+        }
+    }
+
+    fn sync_tab_order(self: &Rc<Self>) {
+        let selected = self.tab_view.selected_page();
+        let mut tabs = self.tabs.borrow_mut();
+        tabs.sort_by_key(|tab| self.tab_view.page_position(&tab.page));
+        if let Some(selected) = selected {
+            if let Some(index) = tabs.iter().position(|tab| tab.page == selected) {
+                self.active_tab.set(index);
+            }
+        }
     }
 
     fn activate_tab(self: &Rc<Self>, index: usize) {
@@ -1556,6 +1644,10 @@ impl AppState {
         self.sync_active_tab();
         self.active_tab.set(index);
         let tab = self.tabs.borrow()[index].clone();
+        self.selecting_tab.set(true);
+        self.tab_view.set_selected_page(&tab.page);
+        self.selecting_tab.set(false);
+        self.attach_tab_content(&tab.body);
         *self.history.borrow_mut() = tab.history;
         self.history_index.set(tab.history_index);
         let file = gio::File::for_uri(&tab.uri);
@@ -1571,16 +1663,28 @@ impl AppState {
             .map(|file| file.uri().to_string())
             .unwrap_or_else(|| gio::File::for_path(glib::home_dir()).uri().to_string());
         let title = self.header_title.text().to_string();
+        let body = gtk::Box::new(gtk::Orientation::Vertical, 0);
+        body.set_hexpand(true);
+        body.set_vexpand(true);
+        let page = self.tab_view.append(&body);
+        page.set_title(&title);
+        page.set_tooltip(&uri);
         let mut tabs = self.tabs.borrow_mut();
         tabs.push(BrowserTab {
             uri: uri.clone(),
             title,
             history: vec![uri.clone()],
             history_index: 0,
+            page: page.clone(),
+            body: body.clone(),
         });
         let index = tabs.len() - 1;
         drop(tabs);
         self.active_tab.set(index);
+        self.selecting_tab.set(true);
+        self.tab_view.set_selected_page(&page);
+        self.selecting_tab.set(false);
+        self.attach_tab_content(&body);
         *self.history.borrow_mut() = vec![uri.clone()];
         self.history_index.set(0);
         let file = gio::File::for_uri(&uri);
@@ -1588,31 +1692,79 @@ impl AppState {
     }
 
     fn close_tab(self: &Rc<Self>, index: usize) {
-        let tabs_len = self.tabs.borrow().len();
-        if index >= tabs_len {
-            return;
+        let page = {
+            let tabs = self.tabs.borrow();
+            tabs.get(index).map(|tab| tab.page.clone())
+        };
+        if let Some(page) = page {
+            self.tab_view.close_page(&page);
         }
+    }
+
+    fn handle_close_page(
+        self: &Rc<Self>,
+        view: &adw::TabView,
+        page: &adw::TabPage,
+    ) -> glib::Propagation {
+        let tabs_len = {
+            let tabs = self.tabs.borrow();
+            tabs.len()
+        };
         if tabs_len <= 1 {
             self.status.set_text("Cannot close the last tab");
-            return;
+            view.close_page_finish(page, false);
+            return glib::Propagation::Stop;
         }
+        let index = {
+            let tabs = self.tabs.borrow();
+            tabs.iter().position(|tab| tab.page == *page)
+        };
+        let Some(index) = index else {
+            view.close_page_finish(page, false);
+            return glib::Propagation::Stop;
+        };
         let active = self.active_tab.get();
         self.sync_active_tab();
-        self.tabs.borrow_mut().remove(index);
-        if index < active {
-            self.active_tab.set(active - 1);
-            self.refresh_tab_bar();
-        } else if index == active {
-            let new_active = active.min(tabs_len - 2);
-            self.active_tab.set(new_active);
-            let tab = self.tabs.borrow()[new_active].clone();
-            *self.history.borrow_mut() = tab.history;
+        let closing_active = index == active;
+        let new_active = if closing_active {
+            active.min(tabs_len - 2)
+        } else if index < active {
+            active - 1
+        } else {
+            active
+        };
+        let next_tab = {
+            let mut tabs = self.tabs.borrow_mut();
+            tabs.remove(index);
+            if closing_active {
+                tabs.get(new_active).cloned()
+            } else {
+                None
+            }
+        };
+        self.active_tab.set(new_active);
+        if let Some(tab) = next_tab {
+            self.selecting_tab.set(true);
+            view.set_selected_page(&tab.page);
+            self.selecting_tab.set(false);
+            self.attach_tab_content(&tab.body);
+            *self.history.borrow_mut() = tab.history.clone();
             self.history_index.set(tab.history_index);
-            let file = gio::File::for_uri(&tab.uri);
-            self.navigate_to(file, false);
+        }
+        view.close_page_finish(page, true);
+        if closing_active {
+            let target = {
+                let tabs = self.tabs.borrow();
+                tabs.get(new_active).cloned()
+            };
+            if let Some(tab) = target {
+                let file = gio::File::for_uri(&tab.uri);
+                self.navigate_to(file, false);
+            }
         } else {
             self.refresh_tab_bar();
         }
+        glib::Propagation::Stop
     }
 
     fn navigate_from_text(self: &Rc<Self>, text: &str) {
@@ -1628,6 +1780,9 @@ impl AppState {
     }
 
     fn navigate_to(self: &Rc<Self>, file: gio::File, record: bool) {
+        if self.search_toggle.is_active() {
+            self.search_toggle.set_active(false);
+        }
         self.cancel_search();
         self.pending_selection.borrow_mut().take();
         if !self.search_entry.text().is_empty() {
@@ -2477,6 +2632,9 @@ impl AppState {
     }
 
     fn focus_location_entry(&self) {
+        if self.search_toggle.is_active() {
+            self.search_toggle.set_active(false);
+        }
         self.location_stack.set_visible_child_name("path");
         self.location_entry.grab_focus();
         let length = self.location_entry.text().chars().count() as i32;
@@ -2505,15 +2663,27 @@ impl AppState {
         }
         for (index, (label, target)) in crumbs.into_iter().enumerate() {
             if index > 0 {
-                let separator = gtk::Label::new(Some("/"));
+                let separator = gtk::Image::from_icon_name("go-next-symbolic");
                 separator.add_css_class("dim-label");
+                separator.set_pixel_size(12);
                 separator.set_margin_start(2);
                 separator.set_margin_end(2);
                 self.breadcrumb_box.append(&separator);
             }
-            let button = gtk::Button::with_label(&label);
+            let button = gtk::Button::new();
             button.add_css_class("flat");
-            button.set_tooltip_text(Some(&target.uri()));
+            if label == "Home" {
+                let content = gtk::Box::new(gtk::Orientation::Horizontal, 4);
+                let icon = gtk::Image::from_icon_name("go-home-symbolic");
+                icon.set_pixel_size(14);
+                content.append(&icon);
+                content.append(&gtk::Label::new(Some("Home")));
+                button.set_child(Some(&content));
+                button.set_tooltip_text(Some("Home"));
+            } else {
+                button.set_label(&label);
+                button.set_tooltip_text(Some(&target.uri()));
+            }
             let weak = Rc::downgrade(self);
             button.connect_clicked(move |_| {
                 if let Some(state) = weak.upgrade() {
@@ -2706,6 +2876,11 @@ impl AppState {
     }
 
     fn focus_search_entry(&self) {
+        if !self.search_toggle.is_active() {
+            self.search_toggle.set_active(true);
+        } else {
+            self.location_stack.set_visible_child_name("search");
+        }
         self.search_entry.grab_focus();
         let length = self.search_entry.text().chars().count() as i32;
         self.search_entry.select_region(0, length);
