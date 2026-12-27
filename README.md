@@ -12,7 +12,7 @@ naming pattern used by Pictor, Sagitta, and the other Sirius applications.
 - Binary: `vela`
 - Repository: `sirius-os-file-manager`
 
-**Download:** [Vela 0.1.54 AppImage](https://github.com/jonathonp3/sirius-os-file-manager/releases/download/latest/Vela-0.1.54.AppImage) · [Latest release](https://github.com/jonathonp3/sirius-os-file-manager/releases/tag/latest)
+**Download:** [Vela 0.1.55 AppImage](https://github.com/jonathonp3/sirius-os-file-manager/releases/download/latest/Vela-0.1.55.AppImage) · [Latest release](https://github.com/jonathonp3/sirius-os-file-manager/releases/tag/latest)
 
 ## Status
 
@@ -26,7 +26,7 @@ Early development. The initial 0.1 foundation currently provides:
 - Nautilus-style right-click file menu: Open, Open With, Open with Pictor, Cut, Copy, Move to, Copy to, Rename, Compress ZIP, Email, Trash, Delete Permanently, Properties, and Permissions
 - Open with Pictor resolves selected folders recursively into audio/video files before launching Pictor
 - Nautilus-like row spacing in the list view
-- Compact single-line file rows with Name, Size, and Modified columns and clickable sorting
+- Compact single-line file rows with Name, Size, and Modified columns and a GNOME-style Sort menu for Name, Size, Modified, and Reverse order
 - Dense icon grid with 64px icons at the default zoom, about 19 folders across on a full-size screen
 - Toggle icon view with `Ctrl+I`
 - Icon-view and list-view zoom: `Ctrl+-` smaller, `Ctrl+=` larger, `Ctrl+0` reset; list icons go up to 96px
@@ -61,7 +61,7 @@ Early development. The initial 0.1 foundation currently provides:
 - Saved connections are written before mounting, and right-clicking a saved server offers Open and Remove Server
 - Remote copy/move between local and GVfs locations, including SFTP upload/download
 - Local file actions: New Folder, Rename, Copy, Cut, Paste, Trash, permanent delete, Copy Path
-- Copy/Cut publish file references and plain paths for terminals and text editors; Copy Path puts a path on the clipboard as text
+- Copy/Cut publish file references, GNOME/portal file lists, and plain paths for terminals, text editors, and browser/Electron chats; Copy Path puts a path on the clipboard as text
 - Drag files and folders out of Vela into terminals and apps such as DeepSeek Harness, including plain-path data for terminal/text-editor targets
 - Multi-selection with keyboard shortcuts for common file actions
 - Queued copy/move operations in a Nautilus-style progress window with cancellation, completion confirmation, Open Destination, and skip/replace/keep-both conflict handling

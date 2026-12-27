@@ -9,6 +9,7 @@ use std::sync::mpsc::{self, Receiver, Sender};
 
 use glib::BoxedAnyObject;
 use glib::ControlFlow;
+use glib::variant::ToVariant;
 use gtk4 as gtk;
 use gtk4::gio;
 use gtk4::glib;
@@ -229,9 +230,6 @@ struct AppState {
     folders_first: Cell<bool>,
     sort_column: Cell<SortColumn>,
     sort_reverse: Cell<bool>,
-    sort_name_label: gtk::Label,
-    sort_size_label: gtk::Label,
-    sort_modified_label: gtk::Label,
     status: gtk::Label,
     generation: Cell<u64>,
     stack: gtk::Stack,
@@ -390,6 +388,29 @@ fn build_ui(application: &adw::Application) {
     options_button.set_popover(Some(&options_popover));
     header.pack_end(&options_button);
 
+    let sort_by_section = gio::Menu::new();
+    for (label, value) in [
+        ("Name", "name"),
+        ("Size", "size"),
+        ("Modified", "modified"),
+    ] {
+        let item = gio::MenuItem::new(Some(label), None);
+        let target = value.to_variant();
+        item.set_action_and_target_value(Some("win.sort-by"), Some(&target));
+        sort_by_section.append_item(&item);
+    }
+    let sort_order_section = gio::Menu::new();
+    sort_order_section.append(Some("Reverse order"), Some("win.sort-reverse"));
+    let sort_menu = gio::Menu::new();
+    sort_menu.append_section(None, &sort_by_section);
+    sort_menu.append_section(None, &sort_order_section);
+    let sort_button = gtk::MenuButton::new();
+    sort_button.set_icon_name("view-sort-ascending-symbolic");
+    sort_button.set_tooltip_text(Some("Sort"));
+    sort_button.set_menu_model(Some(&sort_menu));
+    sort_button.add_css_class("flat");
+    header.pack_end(&sort_button);
+
     let file_menu = gio::Menu::new();
     file_menu.append(Some("Undo"), Some("win.undo"));
     file_menu.append(Some("New Tab"), Some("win.new-tab"));
@@ -501,24 +522,6 @@ fn build_ui(application: &adw::Application) {
     list_view.add_css_class("vela-file-list");
     list_view.set_vexpand(true);
     list_view.set_hexpand(true);
-    let (sort_name_button, sort_name_label) = sort_header_button("Name", 0.0, true);
-    let (sort_size_button, sort_size_label) = sort_header_button("Size", 1.0, false);
-    sort_size_button.set_size_request(100, -1);
-    let (sort_modified_button, sort_modified_label) =
-        sort_header_button("Modified", 0.0, false);
-    sort_modified_button.set_size_request(160, -1);
-    let sort_spacer = gtk::Label::new(None);
-    sort_spacer.set_size_request(24, -1);
-    let sort_header = gtk::Grid::new();
-    sort_header.set_column_spacing(10);
-    sort_header.set_margin_top(4);
-    sort_header.set_margin_bottom(4);
-    sort_header.set_margin_start(6);
-    sort_header.set_margin_end(6);
-    sort_header.attach(&sort_spacer, 0, 0, 1, 1);
-    sort_header.attach(&sort_name_button, 1, 0, 1, 1);
-    sort_header.attach(&sort_size_button, 2, 0, 1, 1);
-    sort_header.attach(&sort_modified_button, 3, 0, 1, 1);
     let list_scroll = gtk::ScrolledWindow::new();
     list_scroll.set_overlay_scrolling(false);
     list_scroll.set_policy(gtk::PolicyType::Automatic, gtk::PolicyType::Always);
@@ -528,7 +531,6 @@ fn build_ui(application: &adw::Application) {
     let list_page = gtk::Box::new(gtk::Orientation::Vertical, 0);
     list_page.set_hexpand(true);
     list_page.set_vexpand(true);
-    list_page.append(&sort_header);
     list_page.append(&list_scroll);
     let grid_view = gtk::GridView::new(Some(selection.clone()), Some(icon_grid_factory()));
     grid_view.set_single_click_activate(false);
@@ -791,9 +793,6 @@ fn build_ui(application: &adw::Application) {
         folders_first: Cell::new(settings.folders_first),
         sort_column: Cell::new(SortColumn::Name),
         sort_reverse: Cell::new(false),
-        sort_name_label: sort_name_label.clone(),
-        sort_size_label: sort_size_label.clone(),
-        sort_modified_label: sort_modified_label.clone(),
         status: status.clone(),
         generation: Cell::new(0),
         stack: stack.clone(),
@@ -879,12 +878,7 @@ fn build_ui(application: &adw::Application) {
             state.sync_tab_order();
         }
     });
-    wire_sort_headers(
-        &state,
-        &sort_name_button,
-        &sort_size_button,
-        &sort_modified_button,
-    );
+    add_sort_actions(&window, &state, &sort_button);
 
     add_state_action(&window, "new-tab", &state, |state| state.new_tab());
     add_state_action(&window, "close-tab", &state, |state| {
@@ -3296,7 +3290,13 @@ impl AppState {
         let uri_list = file_uri_list_payload(items);
         let plain_paths = plain_paths_payload(items);
         let gnome_files = gnome_copied_files_payload(items, cut);
+        let file_provider = file_list_content_provider(items)
+            .ok_or_else(|| "no files to copy".to_string())?;
         let providers = [
+            // Publish a real file list, not just path text. Browser/Electron
+            // chats use this (and the portal formats GDK derives from it) to
+            // paste copied photos as attachments instead of plain paths.
+            file_provider,
             gtk::gdk::ContentProvider::for_bytes(
                 "text/plain",
                 &glib::Bytes::from(plain_paths.as_bytes()),
@@ -5535,13 +5535,7 @@ fn attach_file_context_menu(row: &gtk::Box, list_item: &gtk::ListItem) {
 }
 
 fn file_drag_provider(uris: &[String]) -> Option<gtk::gdk::ContentProvider> {
-    if uris.is_empty() {
-        return None;
-    }
-    let files: Vec<gio::File> = uris.iter().map(|uri| gio::File::for_uri(uri)).collect();
-    let file_list = gtk::gdk::FileList::from_array(&files);
-    let file_value = glib::Value::from(file_list);
-    let file_provider = gtk::gdk::ContentProvider::for_value(&file_value);
+    let file_provider = file_list_content_provider(uris)?;
     let uri_list = file_uri_list_payload(uris);
     let plain_paths = plain_paths_payload(uris);
     let plain_provider = gtk::gdk::ContentProvider::for_bytes(
@@ -5557,6 +5551,16 @@ fn file_drag_provider(uris: &[String]) -> Option<gtk::gdk::ContentProvider> {
         uri_provider,
         file_provider,
     ]))
+}
+
+fn file_list_content_provider(uris: &[String]) -> Option<gtk::gdk::ContentProvider> {
+    if uris.is_empty() {
+        return None;
+    }
+    let files: Vec<gio::File> = uris.iter().map(|uri| gio::File::for_uri(uri)).collect();
+    let file_list = gtk::gdk::FileList::from_array(&files);
+    let file_value = glib::Value::from(file_list);
+    Some(gtk::gdk::ContentProvider::for_value(&file_value))
 }
 
 fn attach_file_drag_source(row: &gtk::Box, list_item: &gtk::ListItem) {
@@ -5869,75 +5873,56 @@ fn file_entry(file: gio::File, info: gio::FileInfo) -> FileEntry {
     }
 }
 
-fn sort_header_button(
-    label: &str,
-    xalign: f32,
-    expand: bool,
-) -> (gtk::Button, gtk::Label) {
-    let text = gtk::Label::new(Some(label));
-    text.set_xalign(xalign);
-    text.set_hexpand(true);
-    text.set_halign(gtk::Align::Fill);
-    let button = gtk::Button::new();
-    button.set_child(Some(&text));
-    button.add_css_class("flat");
-    button.set_hexpand(expand);
-    (button, text)
-}
-
-fn sort_arrow(active: bool, reverse: bool) -> &'static str {
-    if !active {
-        ""
-    } else if reverse {
-        " ▼"
-    } else {
-        " ▲"
-    }
-}
-
-fn update_sort_labels(state: &AppState) {
-    let column = state.sort_column.get();
-    let reverse = state.sort_reverse.get();
-    state.sort_name_label.set_text(&format!(
-        "Name{}",
-        sort_arrow(column == SortColumn::Name, reverse)
-    ));
-    state.sort_size_label.set_text(&format!(
-        "Size{}",
-        sort_arrow(column == SortColumn::Size, reverse)
-    ));
-    state.sort_modified_label.set_text(&format!(
-        "Modified{}",
-        sort_arrow(column == SortColumn::Modified, reverse)
-    ));
-}
-
-fn set_sort_column(state: &Rc<AppState>, column: SortColumn) {
-    if state.sort_column.get() == column {
-        state.sort_reverse.set(!state.sort_reverse.get());
-    } else {
-        state.sort_column.set(column);
-        state
-            .sort_reverse
-            .set(column == SortColumn::Modified);
-    }
-    update_sort_labels(state);
-    state.resort_store();
-}
-
-fn wire_sort_headers(
+fn add_sort_actions(
+    window: &adw::ApplicationWindow,
     state: &Rc<AppState>,
-    name: &gtk::Button,
-    size: &gtk::Button,
-    modified: &gtk::Button,
+    sort_button: &gtk::MenuButton,
 ) {
-    update_sort_labels(state);
-    let sort_name = state.clone();
-    name.connect_clicked(move |_| set_sort_column(&sort_name, SortColumn::Name));
-    let sort_size = state.clone();
-    size.connect_clicked(move |_| set_sort_column(&sort_size, SortColumn::Size));
-    let sort_modified = state.clone();
-    modified.connect_clicked(move |_| set_sort_column(&sort_modified, SortColumn::Modified));
+    let sort_by = gio::SimpleAction::new_stateful(
+        "sort-by",
+        Some(glib::VariantTy::STRING),
+        &"name".to_variant(),
+    );
+    let weak = Rc::downgrade(state);
+    sort_by.connect_activate(move |action, target| {
+        let Some(target) = target else {
+            return;
+        };
+        action.set_state(target);
+        if let Some(state) = weak.upgrade() {
+            let column = match target.str() {
+                Some("size") => SortColumn::Size,
+                Some("modified") => SortColumn::Modified,
+                _ => SortColumn::Name,
+            };
+            state.sort_column.set(column);
+            state.resort_store();
+        }
+    });
+    window.add_action(&sort_by);
+
+    let sort_reverse = gio::SimpleAction::new_stateful(
+        "sort-reverse",
+        None,
+        &false.to_variant(),
+    );
+    let weak = Rc::downgrade(state);
+    let sort_button = sort_button.clone();
+    sort_reverse.connect_activate(move |action, _| {
+        let Some(state) = weak.upgrade() else {
+            return;
+        };
+        let reverse = !state.sort_reverse.get();
+        state.sort_reverse.set(reverse);
+        sort_button.set_icon_name(if reverse {
+            "view-sort-descending-symbolic"
+        } else {
+            "view-sort-ascending-symbolic"
+        });
+        action.set_state(&reverse.to_variant());
+        state.resort_store();
+    });
+    window.add_action(&sort_reverse);
 }
 
 fn sort_entries(

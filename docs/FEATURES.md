@@ -21,8 +21,9 @@ foundation.
 
 - [x] Icon view
 - [x] Adjustable icon sizes in icon and list views with Ctrl+-, Ctrl+=, and Ctrl+0
-- [x] Detailed list view with sortable Name, Size, and Modified columns
-- [ ] Sorting by name, type, size, modified time, and permissions
+- [x] Detailed list view with Name, Size, and Modified columns and a GNOME-style Sort menu
+- [x] Sorting by name, size, and modified time with a Reverse order toggle
+- [ ] Sorting by type and permissions
 - [x] Sort folders before files by default, with an optional toggle
 - [x] Double-click opens items; single-click selects; Enter opens the selection
 - [ ] Thumbnail previews with asynchronous generation and cache
@@ -44,6 +45,7 @@ foundation.
 - [x] Open With
 - [x] Open with Pictor for selected media files or folders (folders resolve recursively to media files)
 - [x] Copy, cut, paste, move, rename, and new folder (local)
+- [x] Copy/Cut expose GNOME/portal file lists so Chromium-based chats can paste copied photos and files as attachments
 - [x] Trash and permanent delete with confirmation
 - [x] Restore from trashed files and folders with Ctrl+Z
 - [x] Permanent-delete action with confirmation and Shift+Delete

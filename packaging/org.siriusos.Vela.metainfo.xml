@@ -21,6 +21,9 @@
   </categories>
   <url type="homepage">https://github.com/jonathonp3/sirius-os-file-manager</url>
   <releases>
+    <release version="0.1.55" date="2026-12-27">
+      <description><p>Move list sorting into a GNOME-style Sort menu with Name, Size, Modified, and Reverse order, and publish GNOME/portal file-list clipboard data so copied photos paste as attachments in Chromium-based chats.</p></description>
+    </release>
     <release version="0.1.54" date="2026-12-27">
       <description><p>Adopt GNOME-style tabs and a Nautilus-style header: AdwTabBar tabs, home-icon breadcrumbs, an icon path toggle, and a narrow search entry with a search-options popover.</p></description>
     </release>
