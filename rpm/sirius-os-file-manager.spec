@@ -1,0 +1,103 @@
+%global debug_package %{nil}
+
+# Replaced by scripts/build-srpm.sh. The source tarball keeps the raw Cargo
+# version (which may contain a pre-release hyphen); RPM Version must not.
+%global _vela_source_version @VELA_VERSION@
+%global _vela_rpm_version %(echo %{_vela_source_version} | tr '-' '.')
+
+Name:           sirius-os-file-manager
+Version:        %{_vela_rpm_version}
+Release:        1%{?dist}
+Summary:        Native file manager for Sirius OS
+License:        MIT
+URL:            https://github.com/jonathonp3/sirius-os-file-manager
+BuildArch:      x86_64
+
+BuildRequires:  cargo
+BuildRequires:  rust
+BuildRequires:  gcc
+BuildRequires:  binutils
+BuildRequires:  pkgconf-pkg-config
+BuildRequires:  gtk4-devel
+BuildRequires:  libadwaita-devel
+BuildRequires:  sqlite-devel
+
+Requires:       gtk4
+Requires:       libadwaita
+Requires:       gvfs
+Requires:       libsecret
+Recommends:     gvfs-fuse
+Recommends:     gvfs-smb
+Recommends:     gvfs-mtp
+Recommends:     gvfs-gphoto2
+Recommends:     gvfs-afc
+Recommends:     poppler-utils
+Recommends:     antiword
+Recommends:     unzip
+Recommends:     zip
+Recommends:     xdg-utils
+Suggests:       gvfs-nfs
+
+Source0:        sirius-os-file-manager-%{_vela_source_version}.tar.gz
+Source1:        sirius-os-file-manager-%{_vela_source_version}-vendor.tar.xz
+
+%description
+Vela is the native file manager for Sirius OS. It is a Rust GTK4 and
+libadwaita application with async GVfs browsing, tabs, list and icon views,
+recursive content search, labels, queued file operations, and network-location
+support through GIO.
+
+The package includes the vela application, desktop entry, scalable and 256px
+icons, AppStream metadata, license, and README.
+
+%prep
+%setup -q -n sirius-os-file-manager-%{_vela_source_version}
+tar -xJf %{SOURCE1}
+mkdir -p .cargo
+cat > .cargo/config.toml <<'EOF'
+[source.crates-io]
+replace-with = "vendored-sources"
+
+[source.vendored-sources]
+directory = "vendor"
+EOF
+
+%build
+export CARGO_NET_OFFLINE=true
+cargo build --release --locked --offline
+
+%install
+install -Dpm0755 target/release/vela %{buildroot}%{_bindir}/vela
+
+install -Dpm0644 packaging/org.siriusos.Vela.desktop \
+  %{buildroot}%{_datadir}/applications/org.siriusos.Vela.desktop
+install -Dpm0644 packaging/org.siriusos.Vela.svg \
+  %{buildroot}%{_datadir}/icons/hicolor/scalable/apps/org.siriusos.Vela.svg
+install -Dpm0644 packaging/org.siriusos.Vela.png \
+  %{buildroot}%{_datadir}/icons/hicolor/256x256/apps/org.siriusos.Vela.png
+install -Dpm0644 packaging/org.siriusos.Vela.metainfo.xml \
+  %{buildroot}%{_datadir}/metainfo/org.siriusos.Vela.metainfo.xml
+
+%post
+update-desktop-database -q %{_datadir}/applications 2>/dev/null || :
+gtk-update-icon-cache -q %{_datadir}/icons/hicolor 2>/dev/null || :
+appstreamcli refresh-cache --force 2>/dev/null || :
+
+%postun
+update-desktop-database -q %{_datadir}/applications 2>/dev/null || :
+gtk-update-icon-cache -q %{_datadir}/icons/hicolor 2>/dev/null || :
+appstreamcli refresh-cache --force 2>/dev/null || :
+
+%files
+%{_bindir}/vela
+%{_datadir}/applications/org.siriusos.Vela.desktop
+%{_datadir}/icons/hicolor/scalable/apps/org.siriusos.Vela.svg
+%{_datadir}/icons/hicolor/256x256/apps/org.siriusos.Vela.png
+%{_datadir}/metainfo/org.siriusos.Vela.metainfo.xml
+%license LICENSE
+%doc README.md docs
+
+%changelog
+* Mon Dec 28 2026 Jonathon P <jonathon@sirius-os> - 0.1.56-1
+- Initial COPR RPM alongside the existing AppImage channel.
+- Build with vendored Cargo dependencies for offline builds.

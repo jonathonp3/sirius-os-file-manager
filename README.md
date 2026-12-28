@@ -12,7 +12,7 @@ naming pattern used by Pictor, Sagitta, and the other Sirius applications.
 - Binary: `vela`
 - Repository: `sirius-os-file-manager`
 
-**Download:** [Vela 0.1.56 AppImage](https://github.com/jonathonp3/sirius-os-file-manager/releases/download/latest/Vela-0.1.56.AppImage) · [Latest release](https://github.com/jonathonp3/sirius-os-file-manager/releases/tag/latest)
+**Download:** [Vela 0.1.56 AppImage](https://github.com/jonathonp3/sirius-os-file-manager/releases/download/latest/Vela-0.1.56.AppImage) · [Latest release](https://github.com/jonathonp3/sirius-os-file-manager/releases/tag/latest) · [COPR RPM](https://copr.fedorainfracloud.org/coprs/jonathonp3/sirius-os/)
 
 ## Status
 
@@ -196,8 +196,8 @@ and [docs/SEARCH.md](docs/SEARCH.md) for the content-search design.
   the desktop local-search service with a fallback indexer.
 - **Tags/preferences:** GVfs metadata where available and/or an app database
   keyed by URI so per-folder settings survive restarts.
-- **Packaging:** AppImage, matching the other Sirius apps, with host GVfs/GTK
-  libraries documented as runtime dependencies.
+- **Packaging:** AppImage for daily testing and fast updates, plus a COPR RPM
+  built from the same source. Host GVfs/GTK libraries are runtime dependencies.
 
 ## Runtime dependencies (Fedora)
 
@@ -230,7 +230,13 @@ MIT. See [LICENSE](LICENSE).
 
 ## Install
 
-Gearlever is the supported way to install and update Vela. See
+Vela is available as an AppImage and as a COPR RPM. The AppImage remains the
+daily-testing channel; the RPM is available for systems that prefer packaged
+installs.
+
+### AppImage
+
+Gearlever is the supported way to install and update the AppImage. See
 [docs/gearlever-releases.md](docs/gearlever-releases.md) for the release
 contract and update procedure.
 
@@ -242,6 +248,27 @@ https://github.com/jonathonp3/sirius-os-file-manager/releases/tag/latest
 
 Each release publishes `Vela-<version>.AppImage`, its `.zsync`, and a SHA-256
 checksum. Gearlever uses the release's `.zsync` file for updates.
+
+The AppImage remains available as the fast-update testing channel until Vela
+is stable.
+
+### COPR RPM
+
+Enable the COPR repository and install the RPM:
+
+```bash
+sudo dnf copr enable jonathonp3/sirius-os
+sudo dnf install sirius-os-file-manager
+```
+
+On immutable Sirius OS/Wolf-OS images, layer the package instead:
+
+```bash
+sudo rpm-ostree install sirius-os-file-manager
+```
+
+The RPM package is named `sirius-os-file-manager`; the executable is `vela`.
+The AppImage workflow and release assets are intentionally left in place.
 
 ## Build
 
