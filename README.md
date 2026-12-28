@@ -182,7 +182,9 @@ See [docs/FEATURES.md](docs/FEATURES.md) for the full checklist and
 [docs/NETWORKING.md](docs/NETWORKING.md) for Nautilus-style network behavior
 and [docs/SEARCH.md](docs/SEARCH.md) for the content-search design. See
 [docs/NAUTILUS-FILE-PICKER.md](docs/NAUTILUS-FILE-PICKER.md) for the
-Nautilus-removal/FileChooser regression record.
+Nautilus-removal/FileChooser regression record and
+[docs/NAUTILUS-LOGOUT.md](docs/NAUTILUS-LOGOUT.md) for the related Log Out
+regression.
 
 ## Technical direction
 

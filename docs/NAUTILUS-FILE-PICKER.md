@@ -110,22 +110,9 @@ picker. Other GNOME portal interfaces continue to use
 Removing Nautilus also removed `gnome-classic-session`, which hard-depends on
 Nautilus. That left only the GNOME Wayland session on the affected images.
 GNOME Shell 51 hides **Log Out** in the system menu when there is only one local
-user and only one available session type, so the menu item disappeared.
-
-The images now set:
-
-```ini
-[org.gnome.shell]
-always-show-log-out=true
-```
-
-This is installed by `zz5-sirius-os-logout.gschema.override` in Sirius OS and
-`zz5-wolf-359-logout.gschema.override` in Wolf-OS. For an existing user, the
-equivalent live fix is:
-
-```bash
-gsettings set org.gnome.shell always-show-log-out true
-```
+user and only one available session type. The images now set
+`org.gnome.shell always-show-log-out=true`; see
+[NAUTILUS-LOGOUT.md](NAUTILUS-LOGOUT.md) for the full incident note.
 
 ## Related
 
