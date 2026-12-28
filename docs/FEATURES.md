@@ -26,7 +26,7 @@ foundation.
 - [ ] Sorting by type and permissions
 - [x] Sort folders before files by default, with an optional toggle
 - [x] Double-click opens items; single-click selects; Enter opens the selection
-- [ ] Thumbnail previews with asynchronous generation and cache
+- [x] Thumbnail previews with asynchronous generation and cache
 - [ ] Folder item counts shown asynchronously in list/status where available
 - [x] Short timestamp format: Today/Yesterday with time, recent weekday, or date
 - [x] Show/hide hidden files
@@ -43,6 +43,7 @@ foundation.
 
 - [x] Open
 - [x] Open With
+- [x] Set the chosen application as the default for a shared file type from Open With
 - [x] Open with Pictor for selected media files or folders (folders resolve recursively to media files)
 - [x] Copy, cut, paste, move, rename, and new folder (local)
 - [x] Copy/Cut expose GNOME/portal file lists so Chromium-based chats can paste copied photos and files as attachments

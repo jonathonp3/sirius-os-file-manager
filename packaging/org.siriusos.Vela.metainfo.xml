@@ -21,6 +21,9 @@
   </categories>
   <url type="homepage">https://github.com/jonathonp3/sirius-os-file-manager</url>
   <releases>
+    <release version="0.1.56" date="2026-12-28">
+      <description><p>Open Settings independently from multiple Vela windows, add asynchronous cached thumbnails for local images, paste files copied from Nautilus, clear custom themes across all windows, and set a default application from Open With. Document that system file pickers remain controlled by xdg-desktop-portal.</p></description>
+    </release>
     <release version="0.1.55" date="2026-12-27">
       <description><p>Move list sorting into a GNOME-style Sort menu with Name, Size, Modified, and Reverse order, and publish GNOME/portal file-list clipboard data so copied photos paste as attachments in Chromium-based chats.</p></description>
     </release>

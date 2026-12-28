@@ -1,5 +1,5 @@
 use std::cell::{Cell, RefCell};
-use std::collections::VecDeque;
+use std::collections::{HashMap, VecDeque};
 use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::rc::{Rc, Weak};
@@ -30,6 +30,8 @@ const ICON_ZOOM_LEVELS: &[(i32, u32, i32)] = &[
 const DEFAULT_ICON_ZOOM: usize = 3;
 const LIST_ZOOM_LEVELS: &[i32] = &[16, 20, 24, 32, 48, 64, 96];
 const DEFAULT_LIST_ZOOM: usize = 2;
+const THUMBNAIL_SIZE: i32 = 128;
+const THUMBNAIL_CACHE_LIMIT: usize = 512;
 
 mod search;
 use search::{FileTypeFilter, SearchEvent, SearchHit, SearchOptions};
@@ -47,6 +49,32 @@ use settings::Settings;
 
 thread_local! {
     static CURRENT_APP: RefCell<Option<Rc<AppState>>> = const { RefCell::new(None) };
+    static SHARED_SETTINGS: RefCell<Option<Rc<RefCell<Settings>>>> = const { RefCell::new(None) };
+    static THEME_PROVIDER: RefCell<Option<gtk::CssProvider>> = const { RefCell::new(None) };
+    static THEME_PROVIDER_ATTACHED: Cell<bool> = const { Cell::new(false) };
+    static THUMBNAIL_CACHE: RefCell<HashMap<ThumbnailKey, ThumbnailState>> =
+        RefCell::new(HashMap::new());
+    static THUMBNAIL_WAITERS: RefCell<Vec<ThumbnailWaiter>> = const { RefCell::new(Vec::new()) };
+}
+
+fn shared_settings() -> Rc<RefCell<Settings>> {
+    SHARED_SETTINGS.with(|slot| {
+        slot.borrow_mut()
+            .get_or_insert_with(|| Rc::new(RefCell::new(Settings::load())))
+            .clone()
+    })
+}
+
+fn shared_theme_provider() -> gtk::CssProvider {
+    THEME_PROVIDER.with(|slot| {
+        slot.borrow_mut()
+            .get_or_insert_with(|| {
+                let provider = gtk::CssProvider::new();
+                provider.load_from_string("");
+                provider
+            })
+            .clone()
+    })
 }
 
 #[derive(Clone)]
@@ -84,12 +112,31 @@ struct FileEntry {
     size_bytes: u64,
     modified_unix: i64,
     icon: Option<gio::Icon>,
+    is_image: bool,
 }
 
-#[derive(Clone)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 struct FileClipboard {
     items: Vec<String>,
     cut: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+struct ThumbnailKey {
+    path: PathBuf,
+    modified_unix: i64,
+    size_bytes: u64,
+}
+
+enum ThumbnailState {
+    Loading,
+    Ready(gtk::gdk::Texture),
+    Failed,
+}
+
+struct ThumbnailWaiter {
+    key: ThumbnailKey,
+    list_item: glib::WeakRef<gtk::ListItem>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -111,6 +158,7 @@ struct OperationRequest {
     sources: Vec<PathBuf>,
     destination: PathBuf,
     cut: bool,
+    consume_clipboard: bool,
     policy: ConflictPolicy,
 }
 
@@ -119,6 +167,7 @@ struct RemoteOperationRequest {
     sources: Vec<String>,
     destination: String,
     cut: bool,
+    consume_clipboard: bool,
     policy: ConflictPolicy,
 }
 
@@ -277,7 +326,8 @@ struct AppState {
     volume_monitor: gio::VolumeMonitor,
     bookmarks: RefCell<BookmarkStore>,
     connections: RefCell<ConnectionStore>,
-    settings: RefCell<Settings>,
+    settings: Rc<RefCell<Settings>>,
+    settings_dialog: RefCell<Option<adw::PreferencesDialog>>,
     icon_zoom: Cell<usize>,
     list_zoom: Cell<usize>,
     undo_stack: RefCell<Vec<UndoEntry>>,
@@ -302,34 +352,41 @@ fn main() -> glib::ExitCode {
 }
 
 fn build_ui(application: &adw::Application) {
-    let settings = Settings::load();
+    let settings_state = shared_settings();
+    let settings = settings_state.borrow().clone();
     let window = adw::ApplicationWindow::builder()
         .application(application)
         .title("Vela")
         .default_width(settings.window_width.unwrap_or(1100))
         .default_height(settings.window_height.unwrap_or(720))
         .build();
-    let theme_provider = gtk::CssProvider::new();
+    let theme_provider = shared_theme_provider();
     if let Some(path) = settings.theme_path.as_deref() {
         if std::path::Path::new(path).is_file() {
             theme_provider.load_from_path(path);
+        } else {
+            theme_provider.load_from_string("");
         }
+    } else {
+        theme_provider.load_from_string("");
     }
-    let layout_provider = gtk::CssProvider::new();
-    layout_provider.load_from_string(
-        "listview.vela-file-list > row { margin: 1px 6px; border-radius: 6px; }",
-    );
     if let Some(display) = gtk::gdk::Display::default() {
-        gtk::style_context_add_provider_for_display(
-            &display,
-            &layout_provider,
-            gtk::STYLE_PROVIDER_PRIORITY_APPLICATION,
-        );
-        gtk::style_context_add_provider_for_display(
-            &display,
-            &theme_provider,
-            gtk::STYLE_PROVIDER_PRIORITY_APPLICATION,
-        );
+        if !THEME_PROVIDER_ATTACHED.with(|attached| attached.replace(true)) {
+            let layout_provider = gtk::CssProvider::new();
+            layout_provider.load_from_string(
+                "listview.vela-file-list > row { margin: 1px 6px; border-radius: 6px; }",
+            );
+            gtk::style_context_add_provider_for_display(
+                &display,
+                &layout_provider,
+                gtk::STYLE_PROVIDER_PRIORITY_APPLICATION,
+            );
+            gtk::style_context_add_provider_for_display(
+                &display,
+                &theme_provider,
+                gtk::STYLE_PROVIDER_PRIORITY_APPLICATION,
+            );
+        }
     }
 
     let header = adw::HeaderBar::new();
@@ -840,7 +897,8 @@ fn build_ui(application: &adw::Application) {
         volume_monitor: gio::VolumeMonitor::get(),
         bookmarks: RefCell::new(bookmarks),
         connections: RefCell::new(connections),
-        settings: RefCell::new(settings),
+        settings: settings_state,
+        settings_dialog: RefCell::new(None),
         icon_zoom: Cell::new(initial_icon_zoom),
         list_zoom: Cell::new(initial_list_zoom),
         undo_stack: RefCell::new(Vec::new()),
@@ -1469,6 +1527,18 @@ fn build_ui(application: &adw::Application) {
         glib::Propagation::Proceed
     });
 
+    if let Some(display) = gtk::gdk::Display::default() {
+        let clipboard = display.clipboard();
+        let weak = Rc::downgrade(&state);
+        clipboard.connect_changed(move |clipboard| {
+            if let Some(state) = weak.upgrade() {
+                if !clipboard.is_local() || !clipboard_has_file_data(clipboard) {
+                    state.file_clipboard.borrow_mut().take();
+                }
+            }
+        });
+    }
+
     CURRENT_APP.with(|slot| *slot.borrow_mut() = Some(state.clone()));
     window.present();
     state.navigate_to(gio::File::for_path(glib::home_dir()), true);
@@ -1978,7 +2048,7 @@ impl AppState {
         row.set_subtitle("Using the system theme");
     }
 
-    fn choose_theme_file(self: &Rc<Self>, parent: adw::PreferencesWindow, row: adw::ActionRow) {
+    fn choose_theme_file(self: &Rc<Self>, row: adw::ActionRow) {
         let dialog = gtk::FileDialog::new();
         dialog.set_title("Choose Theme CSS File");
         dialog.set_modal(true);
@@ -2007,6 +2077,7 @@ impl AppState {
             let initial = gio::File::for_path(directory);
             dialog.set_initial_folder(Some(&initial));
         }
+        let parent = self.window.clone();
         let weak = Rc::downgrade(self);
         glib::spawn_future_local(async move {
             if let Ok(file) = dialog.open_future(Some(&parent)).await {
@@ -2028,13 +2099,16 @@ impl AppState {
     }
 
     fn show_settings(self: &Rc<Self>) {
-        let preferences = adw::PreferencesWindow::new();
-        preferences.set_title(Some("Settings"));
-        preferences.set_transient_for(Some(&self.window));
-        preferences.set_modal(true);
-        if let Some(application) = self.window.application() {
-            preferences.set_application(Some(&application));
+        if let Some(preferences) = self.settings_dialog.borrow().clone() {
+            preferences.present(Some(&self.window));
+            return;
         }
+        // AdwPreferencesWindow is a GtkWindow, and GTK modal windows block every
+        // window in the application. AdwPreferencesDialog is modal only within
+        // the window it is presented in, so each Vela window can show Settings
+        // independently.
+        let preferences = adw::PreferencesDialog::new();
+        preferences.set_title("Settings");
 
         let page = adw::PreferencesPage::new();
         page.set_title("General");
@@ -2117,11 +2191,10 @@ impl AppState {
         theme_row.add_suffix(&choose_theme);
         theme_row.add_suffix(&reset_theme);
         let weak = Rc::downgrade(self);
-        let parent = preferences.clone();
         let row = theme_row.clone();
         choose_theme.connect_clicked(move |_| {
             if let Some(state) = weak.upgrade() {
-                state.choose_theme_file(parent.clone(), row.clone());
+                state.choose_theme_file(row.clone());
             }
         });
         let weak = Rc::downgrade(self);
@@ -2182,6 +2255,9 @@ impl AppState {
         file_manager_row.set_title("Default file manager");
         file_manager_row.set_subtitle(&file_manager_default_subtitle());
         let make_default_button = gtk::Button::with_label("Set as Default");
+        make_default_button.set_tooltip_text(Some(
+            "Sets Vela as the handler for opening folders. File picker dialogs are provided by the system desktop portal.",
+        ));
         file_manager_row.add_suffix(&make_default_button);
         let weak = Rc::downgrade(self);
         let file_manager_row_for_button = file_manager_row.clone();
@@ -2241,7 +2317,14 @@ impl AppState {
         page.add(&defaults_group);
         page.add(&help_group);
         preferences.add(&page);
-        preferences.present();
+        let weak = Rc::downgrade(self);
+        preferences.connect_closed(move |_| {
+            if let Some(state) = weak.upgrade() {
+                state.settings_dialog.replace(None);
+            }
+        });
+        self.settings_dialog.replace(Some(preferences.clone()));
+        preferences.present(Some(&self.window));
     }
 
     fn show_nextcloud_help(self: &Rc<Self>) {
@@ -3316,6 +3399,15 @@ impl AppState {
             .map_err(|error| error.to_string())
     }
 
+    fn clear_system_file_clipboard(&self) {
+        let Some(display) = gtk::gdk::Display::default() else {
+            return;
+        };
+        let _ = display
+            .clipboard()
+            .set_content(None::<&gtk::gdk::ContentProvider>);
+    }
+
     fn open_selected(self: &Rc<Self>) {
         let entries = self.selected_file_entries();
         if entries.is_empty() {
@@ -3507,10 +3599,25 @@ impl AppState {
         let Some(file) = files.first().cloned() else {
             return;
         };
+        let shared_content_type = shared_file_content_type(&files)
+            .filter(|content_type| content_type != "inode/directory");
         let dialog = gtk::AppChooserDialog::new(Some(&self.window), gtk::DialogFlags::MODAL, &file);
         dialog.set_heading("Open With");
         dialog.set_title(Some("Open With"));
         dialog.set_default_response(gtk::ResponseType::Ok);
+        let set_default = shared_content_type.map(|content_type| {
+            let description = gio::content_type_get_description(&content_type);
+            let check = gtk::CheckButton::with_label(&format!("Set as default for {description}"));
+            check.set_margin_top(12);
+            check.set_margin_bottom(6);
+            check.set_margin_start(12);
+            check.set_margin_end(12);
+            check.set_tooltip_text(Some(
+                "Make the selected application the default for this file type",
+            ));
+            dialog.content_area().append(&check);
+            (check, content_type, description)
+        });
         let weak = Rc::downgrade(self);
         let launch_files = files;
         dialog.connect_response(move |dialog, response| {
@@ -3519,13 +3626,26 @@ impl AppState {
             {
                 let app_name = app_info.name();
                 let result = app_info.launch(&launch_files, None::<&gio::AppLaunchContext>);
-                if let Some(state) = weak.upgrade() {
-                    match result {
-                        Ok(()) => state.status.set_text(&format!("Opened with {app_name}")),
-                        Err(error) => state
-                            .status
-                            .set_text(&format!("Could not open with application: {error}")),
+                let mut message = match result {
+                    Ok(()) => format!("Opened with {app_name}"),
+                    Err(error) => format!("Could not open with application: {error}"),
+                };
+                if let Some((check, content_type, description)) = set_default.as_ref()
+                    && check.is_active()
+                {
+                    match app_info.set_as_default_for_type(content_type) {
+                        Ok(()) => {
+                            message.push_str(&format!(
+                                "; set {app_name} as default for {description}"
+                            ));
+                        }
+                        Err(error) => {
+                            message.push_str(&format!("; could not set default: {error}"));
+                        }
                     }
+                }
+                if let Some(state) = weak.upgrade() {
+                    state.status.set_text(&message);
                 }
             }
             dialog.close();
@@ -3980,7 +4100,11 @@ impl AppState {
         let paste_button = context_menu_button("Paste", weak.clone(), &popover, |state| {
             state.paste_clipboard()
         });
-        paste_button.set_sensitive(self.file_clipboard.borrow().is_some());
+        paste_button.set_sensitive(
+            self.file_clipboard.borrow().is_some()
+                || gtk::gdk::Display::default()
+                    .is_some_and(|display| clipboard_has_file_data(&display.clipboard())),
+        );
         menu.append(&paste_button);
         menu.append(&context_menu_button(
             "Select All",
@@ -4127,7 +4251,7 @@ impl AppState {
         glib::spawn_future_local(async move {
             if let Ok(destination) = dialog.select_folder_future(Some(&window)).await {
                 if let Some(state) = weak.upgrade() {
-                    state.begin_operation(items, destination, cut);
+                    state.begin_operation(items, destination, cut, false);
                 }
             }
         });
@@ -4591,14 +4715,40 @@ impl AppState {
             self.status.set_text("No destination folder");
             return;
         };
+        let Some(display) = gtk::gdk::Display::default() else {
+            self.paste_internal_clipboard(destination);
+            return;
+        };
+        let clipboard = display.clipboard();
+        let weak = Rc::downgrade(self);
+        glib::spawn_future_local(async move {
+            let external = read_clipboard_file_payload(&clipboard).await;
+            let Some(state) = weak.upgrade() else {
+                return;
+            };
+            if let Some(clipboard) = external {
+                state.begin_operation(clipboard.items, destination, clipboard.cut, clipboard.cut);
+                return;
+            }
+            state.paste_internal_clipboard(destination);
+        });
+    }
+
+    fn paste_internal_clipboard(self: &Rc<Self>, destination: gio::File) {
         let Some(clipboard) = self.file_clipboard.borrow().clone() else {
             self.status.set_text("Nothing to paste");
             return;
         };
-        self.begin_operation(clipboard.items, destination, clipboard.cut);
+        self.begin_operation(clipboard.items, destination, clipboard.cut, clipboard.cut);
     }
 
-    fn begin_operation(self: &Rc<Self>, items: Vec<String>, destination: gio::File, cut: bool) {
+    fn begin_operation(
+        self: &Rc<Self>,
+        items: Vec<String>,
+        destination: gio::File,
+        cut: bool,
+        consume_clipboard: bool,
+    ) {
         if items.is_empty() {
             self.status.set_text("No items selected");
             return;
@@ -4616,6 +4766,7 @@ impl AppState {
                 sources,
                 destination: destination.path().unwrap_or_default(),
                 cut,
+                consume_clipboard,
                 policy: ConflictPolicy::KeepBoth,
             };
             let has_conflicts = operation_has_conflicts(&request);
@@ -4630,6 +4781,7 @@ impl AppState {
                 sources: items,
                 destination: destination.uri().to_string(),
                 cut,
+                consume_clipboard,
                 policy: ConflictPolicy::KeepBoth,
             };
             if remote_operation_has_conflicts(&request) {
@@ -4677,12 +4829,13 @@ impl AppState {
     }
 
     fn enqueue_operation(self: &Rc<Self>, job: OperationJob) {
-        let cut = match &job {
-            OperationJob::Local(request) => request.cut,
-            OperationJob::Remote(request) => request.cut,
+        let consume_clipboard = match &job {
+            OperationJob::Local(request) => request.consume_clipboard,
+            OperationJob::Remote(request) => request.consume_clipboard,
         };
-        if cut {
+        if consume_clipboard {
             *self.file_clipboard.borrow_mut() = None;
+            self.clear_system_file_clipboard();
         }
         if self.operation_active.get() {
             self.operation_queue.borrow_mut().push_back(job);
@@ -5634,14 +5787,7 @@ fn file_list_factory() -> gtk::SignalListItemFactory {
             .with(|slot| slot.borrow().as_ref().map(|state| state.list_zoom.get()))
             .unwrap_or(DEFAULT_LIST_ZOOM)
             .min(LIST_ZOOM_LEVELS.len().saturating_sub(1));
-        icon.set_pixel_size(LIST_ZOOM_LEVELS[zoom]);
-        if let Some(entry_icon) = entry.icon.as_ref() {
-            icon.set_from_gicon(entry_icon);
-        } else if entry.is_dir {
-            icon.set_icon_name(Some("folder-symbolic"));
-        } else {
-            icon.set_icon_name(Some("text-x-generic-symbolic"));
-        }
+        bind_entry_icon(list_item, &entry, &icon, LIST_ZOOM_LEVELS[zoom]);
         name.set_text(&entry.name);
         size.set_text(&entry.size);
         modified.set_text(&entry.modified);
@@ -5712,16 +5858,9 @@ fn icon_grid_factory() -> gtk::SignalListItemFactory {
             .unwrap_or(DEFAULT_ICON_ZOOM)
             .min(ICON_ZOOM_LEVELS.len().saturating_sub(1));
         let (icon_size, cell_width, label_chars) = ICON_ZOOM_LEVELS[zoom];
-        icon.set_pixel_size(icon_size);
         row.set_size_request(cell_width as i32, -1);
         name.set_max_width_chars(label_chars);
-        if let Some(entry_icon) = entry.icon.as_ref() {
-            icon.set_from_gicon(entry_icon);
-        } else if entry.is_dir {
-            icon.set_icon_name(Some("folder-symbolic"));
-        } else {
-            icon.set_icon_name(Some("text-x-generic-symbolic"));
-        }
+        bind_entry_icon(list_item, &entry, &icon, icon_size);
         name.set_text(&entry.name);
         row.set_tooltip_text(Some(&entry.detail));
     });
@@ -5825,12 +5964,19 @@ fn search_row_widgets(
 fn file_entry(file: gio::File, info: gio::FileInfo) -> FileEntry {
     let name = info.display_name().to_string();
     let is_dir = info.file_type() == gio::FileType::Directory;
+    let content_type = info
+        .content_type()
+        .map(|content_type| content_type.to_string());
+    let is_image = content_type
+        .as_deref()
+        .is_some_and(|content_type| content_type.starts_with("image/"));
     let kind = if is_dir {
         "Folder".to_string()
     } else {
-        info.content_type()
+        content_type
+            .as_deref()
             .map(|content_type| {
-                gio::content_type_get_description(content_type.as_str()).to_string()
+                gio::content_type_get_description(content_type).to_string()
             })
             .unwrap_or_else(|| "File".to_string())
     };
@@ -5870,6 +6016,167 @@ fn file_entry(file: gio::File, info: gio::FileInfo) -> FileEntry {
         size_bytes,
         modified_unix,
         icon: info.icon(),
+        is_image,
+    }
+}
+
+fn entry_thumbnail_key(entry: &FileEntry) -> Option<ThumbnailKey> {
+    if entry.is_dir || !entry.is_image {
+        return None;
+    }
+    let path = entry.file.path()?;
+    Some(ThumbnailKey {
+        path,
+        modified_unix: entry.modified_unix,
+        size_bytes: entry.size_bytes,
+    })
+}
+
+fn set_entry_icon(icon: &gtk::Image, entry: &FileEntry, icon_size: i32) {
+    icon.set_pixel_size(icon_size);
+    if let Some(entry_icon) = entry.icon.as_ref() {
+        icon.set_from_gicon(entry_icon);
+    } else if entry.is_dir {
+        icon.set_icon_name(Some("folder-symbolic"));
+    } else {
+        icon.set_icon_name(Some("text-x-generic-symbolic"));
+    }
+}
+
+fn list_item_icon(list_item: &gtk::ListItem) -> Option<gtk::Image> {
+    let row = list_item.child()?.downcast::<gtk::Box>().ok()?;
+    row.first_child()?.downcast::<gtk::Image>().ok()
+}
+
+enum ThumbnailLookup {
+    Ready(gtk::gdk::Texture),
+    Pending,
+    Failed,
+}
+
+fn bind_entry_icon(
+    list_item: &gtk::ListItem,
+    entry: &FileEntry,
+    icon: &gtk::Image,
+    icon_size: i32,
+) {
+    // Always show the MIME icon immediately; a thumbnail replaces it once ready.
+    set_entry_icon(icon, entry, icon_size);
+    let Some(key) = entry_thumbnail_key(entry) else {
+        return;
+    };
+    let mut start_load = false;
+    let lookup = THUMBNAIL_CACHE.with(|cache| {
+        let mut cache = cache.borrow_mut();
+        match cache.get(&key) {
+            Some(ThumbnailState::Ready(texture)) => ThumbnailLookup::Ready(texture.clone()),
+            Some(ThumbnailState::Loading) => ThumbnailLookup::Pending,
+            Some(ThumbnailState::Failed) => ThumbnailLookup::Failed,
+            None => {
+                cache.insert(key.clone(), ThumbnailState::Loading);
+                start_load = true;
+                ThumbnailLookup::Pending
+            }
+        }
+    });
+    match lookup {
+        ThumbnailLookup::Ready(texture) => {
+            icon.set_paintable(Some(&texture));
+        }
+        ThumbnailLookup::Pending => {
+            THUMBNAIL_WAITERS.with(|waiters| {
+                waiters.borrow_mut().push(ThumbnailWaiter {
+                    key: key.clone(),
+                    list_item: list_item.downgrade(),
+                });
+            });
+            if start_load {
+                let path = key.path.clone();
+                glib::spawn_future_local(async move {
+                    let result = load_image_thumbnail(&path).await;
+                    finish_thumbnail_load(key, result);
+                });
+            }
+        }
+        ThumbnailLookup::Failed => {}
+    }
+}
+
+async fn load_image_thumbnail(path: &Path) -> Result<gtk::gdk::Texture, glib::Error> {
+    let pixbuf = decode_image_thumbnail(path).await?;
+    Ok(gtk::gdk::Texture::for_pixbuf(&pixbuf))
+}
+
+async fn decode_image_thumbnail(path: &Path) -> Result<gtk::gdk_pixbuf::Pixbuf, glib::Error> {
+    let stream = gio::File::for_path(path)
+        .read_future(glib::Priority::DEFAULT)
+        .await?;
+    gtk::gdk_pixbuf::Pixbuf::from_stream_at_scale_future(
+        &stream,
+        THUMBNAIL_SIZE,
+        THUMBNAIL_SIZE,
+        true,
+    )
+    .await
+}
+
+fn finish_thumbnail_load(key: ThumbnailKey, result: Result<gtk::gdk::Texture, glib::Error>) {
+    let waiters = THUMBNAIL_WAITERS.with(|waiters| {
+        let mut waiters = waiters.borrow_mut();
+        let mut matched = Vec::new();
+        let mut remaining = Vec::new();
+        for waiter in waiters.drain(..) {
+            if waiter.key == key {
+                matched.push(waiter);
+            } else {
+                remaining.push(waiter);
+            }
+        }
+        *waiters = remaining;
+        matched
+    });
+    THUMBNAIL_CACHE.with(|cache| {
+        let mut cache = cache.borrow_mut();
+        if let Ok(texture) = &result {
+            cache.insert(key.clone(), ThumbnailState::Ready(texture.clone()));
+        } else {
+            cache.insert(key.clone(), ThumbnailState::Failed);
+        }
+        if cache.len() > THUMBNAIL_CACHE_LIMIT {
+            cache.retain(|_, state| !matches!(state, ThumbnailState::Failed));
+        }
+        if cache.len() > THUMBNAIL_CACHE_LIMIT {
+            let mut excess = cache.len() - THUMBNAIL_CACHE_LIMIT;
+            cache.retain(|_, state| {
+                if excess > 0 && !matches!(state, ThumbnailState::Loading) {
+                    excess -= 1;
+                    false
+                } else {
+                    true
+                }
+            });
+        }
+    });
+    let Ok(texture) = result else {
+        return;
+    };
+    for waiter in waiters {
+        let Some(list_item) = waiter.list_item.upgrade() else {
+            continue;
+        };
+        let Some(item) = list_item.item() else {
+            continue;
+        };
+        let Some(object) = item.downcast::<BoxedAnyObject>().ok() else {
+            continue;
+        };
+        let entry = object.borrow::<FileEntry>();
+        if entry_thumbnail_key(&entry).as_ref() != Some(&waiter.key) {
+            continue;
+        }
+        if let Some(icon) = list_item_icon(&list_item) {
+            icon.set_paintable(Some(&texture));
+        }
     }
 }
 
@@ -6190,6 +6497,10 @@ fn file_manager_default_subtitle() -> String {
 }
 
 fn set_vela_as_default_file_manager() -> Result<String, String> {
+    // This only updates the inode/directory handler used by xdg-open and GIO.
+    // File pickers in other applications go through xdg-desktop-portal; on
+    // GNOME 47+ xdg-desktop-portal-gnome delegates FileChooser to Nautilus, so
+    // this association cannot change the file-picker UI.
     let desktop_id = vela_desktop_id().ok_or_else(|| {
         "No installed Vela desktop entry found; integrate Vela with Gearlever first".to_string()
     })?;
@@ -6545,6 +6856,101 @@ fn gnome_copied_files_payload(items: &[String], cut: bool) -> String {
     payload
 }
 
+fn local_file_uri(value: &str) -> Option<String> {
+    let value = value.trim();
+    if value.is_empty() || value.starts_with('#') || !value.starts_with("file://") {
+        return None;
+    }
+    let file = gio::File::for_uri(value);
+    let uri = file.uri();
+    (uri.as_str().starts_with("file:///") && file.path().is_some()).then(|| uri.to_string())
+}
+
+fn push_unique_uri(items: &mut Vec<String>, uri: String) {
+    if !items.contains(&uri) {
+        items.push(uri);
+    }
+}
+
+fn parse_gnome_copied_files_payload(payload: &str) -> Option<FileClipboard> {
+    let mut lines = payload
+        .lines()
+        .map(|line| line.trim_end_matches('\r').trim())
+        .filter(|line| !line.is_empty());
+    let first = lines.next()?;
+    let (cut, first_uri) = match first.to_ascii_lowercase().as_str() {
+        "cut" => (true, None),
+        "copy" => (false, None),
+        _ => (false, Some(first)),
+    };
+    let mut items = Vec::new();
+    if let Some(uri) = first_uri.and_then(local_file_uri) {
+        push_unique_uri(&mut items, uri);
+    }
+    for line in lines {
+        if let Some(uri) = local_file_uri(line) {
+            push_unique_uri(&mut items, uri);
+        }
+    }
+    (!items.is_empty()).then_some(FileClipboard { items, cut })
+}
+
+fn parse_uri_list_payload(payload: &str) -> Option<FileClipboard> {
+    let mut items = Vec::new();
+    for line in payload.lines() {
+        if let Some(uri) = local_file_uri(line) {
+            push_unique_uri(&mut items, uri);
+        }
+    }
+    (!items.is_empty()).then_some(FileClipboard { items, cut: false })
+}
+
+fn clipboard_file_payload(mime_type: &str, payload: &str) -> Option<FileClipboard> {
+    let mime_type = mime_type.to_ascii_lowercase();
+    if mime_type.starts_with("x-special/gnome-copied-files") {
+        parse_gnome_copied_files_payload(payload)
+    } else if mime_type.starts_with("text/uri-list") {
+        parse_uri_list_payload(payload)
+    } else {
+        None
+    }
+}
+
+fn clipboard_has_file_data(clipboard: &gtk::gdk::Clipboard) -> bool {
+    let formats = clipboard.formats();
+    formats.contain_mime_type("x-special/gnome-copied-files")
+        || formats.contain_mime_type("text/uri-list")
+}
+
+async fn read_clipboard_file_payload(clipboard: &gtk::gdk::Clipboard) -> Option<FileClipboard> {
+    if !clipboard_has_file_data(clipboard) {
+        return None;
+    }
+    let (stream, mime_type) = clipboard
+        .read_future(
+            &["x-special/gnome-copied-files", "text/uri-list"],
+            glib::Priority::DEFAULT,
+        )
+        .await
+        .ok()?;
+    let mut data = Vec::new();
+    loop {
+        let bytes = stream
+            .read_bytes_future(64 * 1024, glib::Priority::DEFAULT)
+            .await
+            .ok()?;
+        if bytes.is_empty() {
+            break;
+        }
+        data.extend_from_slice(bytes.as_ref());
+        if data.len() >= 4 * 1024 * 1024 {
+            break;
+        }
+    }
+    let text = String::from_utf8(data).ok()?;
+    clipboard_file_payload(mime_type.as_str(), &text)
+}
+
 fn append_saved_places(places: &mut Vec<Place>, connections: &ConnectionStore) {
     for connection in connections.connections() {
         places.push(Place {
@@ -6763,6 +7169,28 @@ fn file_for_hit(hit: &SearchHit) -> gio::File {
 
 fn app_chooser_accepted(response: gtk::ResponseType) -> bool {
     matches!(response, gtk::ResponseType::Ok | gtk::ResponseType::Accept)
+}
+
+fn shared_file_content_type(files: &[gio::File]) -> Option<String> {
+    let mut shared: Option<String> = None;
+    for file in files {
+        let info = file
+            .query_info(
+                "standard::content-type",
+                gio::FileQueryInfoFlags::NONE,
+                None::<&gio::Cancellable>,
+            )
+            .ok()?;
+        let content_type = info.content_type()?.to_string();
+        if let Some(existing) = &shared {
+            if existing != &content_type {
+                return None;
+            }
+        } else {
+            shared = Some(content_type);
+        }
+    }
+    shared
 }
 
 fn copy_destination(directory: &std::path::Path, source: &std::path::Path) -> PathBuf {
@@ -7621,6 +8049,7 @@ mod tests {
                 size_bytes: size,
                 modified_unix: modified,
                 icon: None,
+                is_image: false,
             }
         }
 
@@ -7668,6 +8097,35 @@ mod tests {
         assert!(app_chooser_accepted(gtk::ResponseType::Ok));
         assert!(app_chooser_accepted(gtk::ResponseType::Accept));
         assert!(!app_chooser_accepted(gtk::ResponseType::Cancel));
+    }
+
+    #[test]
+    fn open_with_default_requires_a_shared_content_type() {
+        let root = temp_fixture();
+        let first = root.join("first.txt");
+        let second = root.join("second.txt");
+        let third = root.join("third.pdf");
+        std::fs::write(&first, "one").unwrap();
+        std::fs::write(&second, "two").unwrap();
+        std::fs::write(&third, b"%PDF-1.4\n").unwrap();
+        let files: Vec<gio::File> = [&first, &second, &third]
+            .into_iter()
+            .map(gio::File::for_path)
+            .collect();
+        let text_type = files[0]
+            .query_info(
+                "standard::content-type",
+                gio::FileQueryInfoFlags::NONE,
+                None::<&gio::Cancellable>,
+            )
+            .unwrap()
+            .content_type()
+            .unwrap()
+            .to_string();
+        assert_eq!(shared_file_content_type(&files[0..2]), Some(text_type));
+        assert_eq!(shared_file_content_type(&files), None);
+        assert_eq!(shared_file_content_type(&[]), None);
+        std::fs::remove_dir_all(root).unwrap();
     }
 
     #[test]
@@ -7754,6 +8212,106 @@ mod tests {
     }
 
     #[test]
+    fn external_file_clipboard_payloads_are_parsed_for_paste() {
+        let gnome =
+            "copy\r\nfile:///tmp/one%20two\r\nfile:///tmp/three\r\nfile:///tmp/one%20two\r\n";
+        let parsed = parse_gnome_copied_files_payload(gnome).unwrap();
+        assert!(!parsed.cut);
+        assert_eq!(
+            parsed.items,
+            vec!["file:///tmp/one%20two", "file:///tmp/three"]
+        );
+        assert_eq!(
+            gio::File::for_uri(&parsed.items[0]).path().unwrap(),
+            PathBuf::from("/tmp/one two")
+        );
+
+        let cut = parse_gnome_copied_files_payload("cut\nfile:///tmp/folder/\n").unwrap();
+        assert!(cut.cut);
+        assert_eq!(cut.items, vec!["file:///tmp/folder"]);
+
+        let uri_list = parse_uri_list_payload(
+            "# comment\r\nfile:///tmp/a%20b\r\nhttps://example.test/x\r\nrelative\r\nfile:///tmp/c\r\n",
+        )
+        .unwrap();
+        assert_eq!(
+            uri_list,
+            FileClipboard {
+                items: vec!["file:///tmp/a%20b".to_string(), "file:///tmp/c".to_string()],
+                cut: false,
+            }
+        );
+        assert!(parse_uri_list_payload("https://example.test/x\nrelative/path\n").is_none());
+        assert!(parse_gnome_copied_files_payload("copy\nhttps://example.test/x\n").is_none());
+        assert_eq!(
+            clipboard_file_payload(
+                "x-special/gnome-copied-files",
+                "cut\nfile:///tmp/cut%20copy\n"
+            ),
+            Some(FileClipboard {
+                items: vec!["file:///tmp/cut%20copy".to_string()],
+                cut: true,
+            })
+        );
+    }
+
+    #[test]
+    fn thumbnails_are_loaded_only_for_local_images() {
+        fn entry(file: gio::File, is_dir: bool, is_image: bool) -> FileEntry {
+            FileEntry {
+                file,
+                name: String::new(),
+                is_dir,
+                is_hidden: false,
+                detail: String::new(),
+                size: String::new(),
+                modified: String::new(),
+                size_bytes: 10,
+                modified_unix: 20,
+                icon: None,
+                is_image,
+            }
+        }
+
+        let local = entry(gio::File::for_path("/tmp/photo.jpg"), false, true);
+        let key = entry_thumbnail_key(&local).unwrap();
+        assert_eq!(key.path, PathBuf::from("/tmp/photo.jpg"));
+        assert_eq!(key.size_bytes, 10);
+        assert_eq!(key.modified_unix, 20);
+        assert!(
+            entry_thumbnail_key(&entry(
+                gio::File::for_uri("sftp://example.test/photo.jpg"),
+                false,
+                true,
+            ))
+            .is_none()
+        );
+        assert!(
+            entry_thumbnail_key(&entry(gio::File::for_path("/tmp/note.txt"), false, false))
+                .is_none()
+        );
+        assert!(
+            entry_thumbnail_key(&entry(gio::File::for_path("/tmp/album"), true, false)).is_none()
+        );
+    }
+
+    #[test]
+    fn decodes_image_thumbnails_at_scaled_size() {
+        let root = temp_fixture();
+        let source = root.join("source.png");
+        let pixbuf =
+            gtk::gdk_pixbuf::Pixbuf::new(gtk::gdk_pixbuf::Colorspace::Rgb, false, 8, 400, 200)
+                .unwrap();
+        let png = pixbuf.save_to_bufferv("png", &[]).unwrap();
+        std::fs::write(&source, png).unwrap();
+        let thumbnail = glib::MainContext::default()
+            .block_on(decode_image_thumbnail(&source))
+            .unwrap();
+        assert_eq!((thumbnail.width(), thumbnail.height()), (128, 64));
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
     fn plain_file_paths_are_published_for_terminals_and_editors() {
         let items = vec![
             "file:///tmp/one".to_string(),
@@ -7828,6 +8386,7 @@ mod tests {
             sources: vec![gio::File::for_path(&source).uri().to_string()],
             destination: gio::File::for_path(&destination).uri().to_string(),
             cut: false,
+            consume_clipboard: false,
             policy: ConflictPolicy::KeepBoth,
         };
         let (sender, receiver) = std::sync::mpsc::channel();
@@ -7862,6 +8421,7 @@ mod tests {
             sources: vec![source],
             destination: destination.clone(),
             cut: false,
+            consume_clipboard: false,
             policy: ConflictPolicy::KeepBoth,
         };
         let (sender, receiver) = std::sync::mpsc::channel();

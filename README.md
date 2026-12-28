@@ -12,7 +12,7 @@ naming pattern used by Pictor, Sagitta, and the other Sirius applications.
 - Binary: `vela`
 - Repository: `sirius-os-file-manager`
 
-**Download:** [Vela 0.1.55 AppImage](https://github.com/jonathonp3/sirius-os-file-manager/releases/download/latest/Vela-0.1.55.AppImage) · [Latest release](https://github.com/jonathonp3/sirius-os-file-manager/releases/tag/latest)
+**Download:** [Vela 0.1.56 AppImage](https://github.com/jonathonp3/sirius-os-file-manager/releases/download/latest/Vela-0.1.56.AppImage) · [Latest release](https://github.com/jonathonp3/sirius-os-file-manager/releases/tag/latest)
 
 ## Status
 
@@ -30,6 +30,7 @@ Early development. The initial 0.1 foundation currently provides:
 - Dense icon grid with 64px icons at the default zoom, about 19 folders across on a full-size screen
 - Toggle icon view with `Ctrl+I`
 - Icon-view and list-view zoom: `Ctrl+-` smaller, `Ctrl+=` larger, `Ctrl+0` reset; list icons go up to 96px
+- Asynchronous, cached thumbnails for local images in list and icon views, with MIME-icon fallback
 - Persistent scrollbars in the sidebar and main file/search views
 - Empty-space right-click menu: New Folder, New Document name/format dialog with a Start from template dropdown, Open With, Open Folder with Pictor, Open in Console, Paste, and Select All
 - Empty-space left-click clears the current file selection
@@ -42,10 +43,11 @@ Early development. The initial 0.1 foundation currently provides:
 - Deleting or moving items to Trash removes the rows in place and keeps the current scroll position
 - Remembers window size across launches
 - Double-click opens folders in Vela and files in the default application
+- Open With can launch the chosen application for one or more files and set it as the default for their shared file type
 - Home, common XDG folders, Other Locations, Network, Trash, and mounted-drive sidebar shortcuts
 - Settings option to show or hide fstab-mounted internal drives while keeping removable USB drives visible
 - Keyboard shortcuts reference in Settings and via Ctrl+?
-- Settings option to set Vela as the default GNOME file manager
+- Settings option to set Vela as the default GNOME file manager (the folder-opening handler; file picker dialogs remain controlled by the desktop portal; see [docs/FILE-PICKERS.md](docs/FILE-PICKERS.md))
 - Settings option to set Columba as the default PDF viewer
 - Nextcloud connection help section in Settings
 - Right-click mount entries to Open, Unmount, or Eject; a successful unmount leaves the mounted folder and refreshes the sidebar
