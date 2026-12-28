@@ -180,7 +180,9 @@ Nautilus. The right change is mainly sequencing, not cutting features:
 
 See [docs/FEATURES.md](docs/FEATURES.md) for the full checklist and
 [docs/NETWORKING.md](docs/NETWORKING.md) for Nautilus-style network behavior
-and [docs/SEARCH.md](docs/SEARCH.md) for the content-search design.
+and [docs/SEARCH.md](docs/SEARCH.md) for the content-search design. See
+[docs/NAUTILUS-FILE-PICKER.md](docs/NAUTILUS-FILE-PICKER.md) for the
+Nautilus-removal/FileChooser regression record.
 
 ## Technical direction
 

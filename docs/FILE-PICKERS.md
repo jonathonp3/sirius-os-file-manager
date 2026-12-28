@@ -6,10 +6,13 @@ open a folder. It does not replace the chooser used by **File → Open** or
 **Attach** dialogs in other applications.
 
 On GNOME, those dialogs are provided by the `org.freedesktop.portal.FileChooser`
-interface. The desktop portal selects a backend (`xdg-desktop-portal-gnome` in
-the Sirius OS image), and that backend presents its own file chooser. That
-chooser is independent of the `inode/directory` association, so setting Vela as
-the default file manager cannot make other apps' pickers use Vela.
+interface. GNOME's portal backend (`xdg-desktop-portal-gnome`) delegates that
+interface to Nautilus. Because the Sirius OS and Wolf-OS images removed
+Nautilus, both now route `FileChooser` to the GTK portal backend
+(`xdg-desktop-portal-gtk`) instead; see
+[NAUTILUS-FILE-PICKER.md](NAUTILUS-FILE-PICKER.md). That chooser is independent
+of the `inode/directory` association, so setting Vela as the default file
+manager cannot make other apps' pickers use Vela.
 
 Making Vela the system file picker would require:
 
@@ -22,5 +25,5 @@ Making Vela the system file picker would require:
    calling application.
 
 That is a separate feature, not a change to the file-manager default. As of
-Vela 0.1.56, folder opening uses Vela when it is set as default, while
+Vela 0.1.58, folder opening uses Vela when it is set as default, while
 other-app file pickers remain controlled by the desktop portal.
