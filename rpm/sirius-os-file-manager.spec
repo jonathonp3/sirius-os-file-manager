@@ -98,6 +98,10 @@ appstreamcli refresh-cache --force 2>/dev/null || :
 %doc README.md docs
 
 %changelog
+* Mon Dec 28 2026 Jonathon P <jonathon@sirius-os> - 0.1.58-1
+- Quit Vela when the main window closes so the process does not linger in the
+  background and block AppImage/Gearlever updates.
+
 * Mon Dec 28 2026 Jonathon P <jonathon@sirius-os> - 0.1.57-1
 - Use the Sirius display brand in the About dialog and package metadata.
 

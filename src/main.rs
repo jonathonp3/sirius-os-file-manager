@@ -1524,6 +1524,12 @@ fn build_ui(application: &adw::Application) {
                 state.save_settings();
             }
         }
+        // The hidden File Operations window is attached to this application,
+        // so closing the main window otherwise leaves Vela running with no
+        // visible window and blocks Gearlever from replacing the AppImage.
+        if let Some(application) = window.application() {
+            application.quit();
+        }
         glib::Propagation::Proceed
     });
 

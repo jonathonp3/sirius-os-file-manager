@@ -21,6 +21,9 @@
   </categories>
   <url type="homepage">https://github.com/jonathonp3/sirius-os-file-manager</url>
   <releases>
+    <release version="0.1.58" date="2026-12-28">
+      <description><p>Quit the Vela process when the main window closes so the running AppImage no longer blocks Gearlever updates.</p></description>
+    </release>
     <release version="0.1.57" date="2026-12-28">
       <description><p>Use the Sirius display brand in the About dialog and package metadata.</p></description>
     </release>
