@@ -8,7 +8,7 @@
 Name:           sirius-os-file-manager
 Version:        %{_vela_rpm_version}
 Release:        1%{?dist}
-Summary:        Native file manager for Sirius OS
+Summary:        Native file manager for Sirius
 License:        MIT
 URL:            https://github.com/jonathonp3/sirius-os-file-manager
 BuildArch:      x86_64
@@ -42,7 +42,7 @@ Source0:        sirius-os-file-manager-%{_vela_source_version}.tar.gz
 Source1:        sirius-os-file-manager-%{_vela_source_version}-vendor.tar.xz
 
 %description
-Vela is the native file manager for Sirius OS. It is a Rust GTK4 and
+Vela is the native file manager for Sirius. It is a Rust GTK4 and
 libadwaita application with async GVfs browsing, tabs, list and icon views,
 recursive content search, labels, queued file operations, and network-location
 support through GIO.
@@ -98,6 +98,9 @@ appstreamcli refresh-cache --force 2>/dev/null || :
 %doc README.md docs
 
 %changelog
+* Mon Dec 28 2026 Jonathon P <jonathon@sirius-os> - 0.1.57-1
+- Use the Sirius display brand in the About dialog and package metadata.
+
 * Mon Dec 28 2026 Jonathon P <jonathon@sirius-os> - 0.1.56-1
 - Initial COPR RPM alongside the existing AppImage channel.
 - Build with vendored Cargo dependencies for offline builds.

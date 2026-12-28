@@ -1,6 +1,6 @@
 # Vela
 
-Vela is the native file manager for Sirius OS. It is a Rust + GTK4/libadwaita
+Vela is the native file manager for Sirius. It is a Rust + GTK4/libadwaita
 application built on GIO/GVfs, so local files, mounted volumes, devices, and
 remote network locations all use the same file model.
 
@@ -12,7 +12,7 @@ naming pattern used by Pictor, Sagitta, and the other Sirius applications.
 - Binary: `vela`
 - Repository: `sirius-os-file-manager`
 
-**Download:** [Vela 0.1.56 AppImage](https://github.com/jonathonp3/sirius-os-file-manager/releases/download/latest/Vela-0.1.56.AppImage) · [Latest release](https://github.com/jonathonp3/sirius-os-file-manager/releases/tag/latest) · [COPR RPM](https://copr.fedorainfracloud.org/coprs/jonathonp3/sirius-os/)
+**Download:** [Vela 0.1.57 AppImage](https://github.com/jonathonp3/sirius-os-file-manager/releases/download/latest/Vela-0.1.57.AppImage) · [Latest release](https://github.com/jonathonp3/sirius-os-file-manager/releases/tag/latest) · [COPR RPM](https://copr.fedorainfracloud.org/coprs/jonathonp3/sirius-os/)
 
 ## Status
 

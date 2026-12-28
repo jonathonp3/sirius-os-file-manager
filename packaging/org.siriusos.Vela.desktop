@@ -2,7 +2,7 @@
 Type=Application
 Name=Vela
 GenericName=File Manager
-Comment=Native file manager for Sirius OS
+Comment=Native file manager for Sirius
 Exec=vela %U
 Icon=org.siriusos.Vela
 Terminal=false

@@ -2387,9 +2387,9 @@ impl AppState {
         let about = adw::AboutWindow::new();
         about.set_application_icon("org.siriusos.Vela");
         about.set_application_name("Vela");
-        about.set_developer_name("Sirius OS");
+        about.set_developer_name("Sirius");
         about.set_version(env!("CARGO_PKG_VERSION"));
-        about.set_comments("Native file manager for Sirius OS");
+        about.set_comments("Native file manager for Sirius");
         about.set_website("https://github.com/jonathonp3/sirius-os-file-manager");
         about.set_license_type(gtk::License::MitX11);
         about.set_transient_for(Some(&self.window));

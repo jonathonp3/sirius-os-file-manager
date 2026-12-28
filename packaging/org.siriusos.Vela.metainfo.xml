@@ -4,12 +4,12 @@
   <metadata_license>MIT</metadata_license>
   <project_license>MIT</project_license>
   <name>Vela</name>
-  <summary>Native file manager for Sirius OS</summary>
+  <summary>Native file manager for Sirius</summary>
   <developer id="org.siriusos">
-    <name>Sirius OS</name>
+    <name>Sirius</name>
   </developer>
   <description>
-    <p>Vela is the native file manager for Sirius OS. It is a Rust GTK4 and libadwaita application with async GVfs browsing, tabs, list and icon views, recursive content search, labels, queued file operations, and network-location support through GIO.</p>
+    <p>Vela is the native file manager for Sirius. It is a Rust GTK4 and libadwaita application with async GVfs browsing, tabs, list and icon views, recursive content search, labels, queued file operations, and network-location support through GIO.</p>
   </description>
   <launchable type="desktop-id">org.siriusos.Vela.desktop</launchable>
   <provides>
@@ -21,6 +21,9 @@
   </categories>
   <url type="homepage">https://github.com/jonathonp3/sirius-os-file-manager</url>
   <releases>
+    <release version="0.1.57" date="2026-12-28">
+      <description><p>Use the Sirius display brand in the About dialog and package metadata.</p></description>
+    </release>
     <release version="0.1.56" date="2026-12-28">
       <description><p>Open Settings independently from multiple Vela windows, add asynchronous cached thumbnails for local images, paste files copied from Nautilus, clear custom themes across all windows, and set a default application from Open With. Document that system file pickers remain controlled by xdg-desktop-portal.</p></description>
     </release>
