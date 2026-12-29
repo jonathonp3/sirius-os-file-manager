@@ -98,6 +98,10 @@ appstreamcli refresh-cache --force 2>/dev/null || :
 %doc README.md docs
 
 %changelog
+* Tue Dec 29 2026 Jonathon P <jonathon@sirius-os> - 0.1.59-1
+- Add right-click Extract Here for TAR archives, including .tar.xz, and ZIP
+  archives.
+
 * Mon Dec 28 2026 Jonathon P <jonathon@sirius-os> - 0.1.58-1
 - Quit Vela when the main window closes so the process does not linger in the
   background and block AppImage/Gearlever updates.

@@ -57,6 +57,7 @@ foundation.
 - [x] Empty-space context menu with new folder, New Document dialog with template selection, open with, open folder with Pictor, console, paste, and select all
 - [x] Ctrl+Z undo for local copy, move, trash/restore, rename, new folder, new document, and compression
 - [x] Compression dialog with archive name, TAR/ZIP/encrypted ZIP methods, and password confirmation
+- [x] Right-click Extract Here for TAR (including `.tar.xz`) and ZIP archives
 - [ ] Drag and drop between folders, tabs, and split panes
 - [x] Copy Path
 - [ ] Open Terminal Here

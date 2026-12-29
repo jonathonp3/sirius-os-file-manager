@@ -21,6 +21,9 @@
   </categories>
   <url type="homepage">https://github.com/jonathonp3/sirius-os-file-manager</url>
   <releases>
+    <release version="0.1.59" date="2026-12-29">
+      <description><p>Add a right-click Extract Here action for TAR archives, including .tar.xz, and ZIP archives, with a background progress dialog and error reporting.</p></description>
+    </release>
     <release version="0.1.58" date="2026-12-28">
       <description><p>Quit the Vela process when the main window closes so the running AppImage no longer blocks Gearlever updates.</p></description>
     </release>

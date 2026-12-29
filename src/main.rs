@@ -220,6 +220,12 @@ impl CompressionMethod {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ArchiveKind {
+    Tar,
+    Zip,
+}
+
 #[derive(Clone, Copy)]
 enum NewDocumentFormat {
     None,
@@ -4149,8 +4155,15 @@ impl AppState {
             &popover,
             |state| state.open_selected_with(),
         ));
+        let selected_entries = self.selected_file_entries();
+        let extract_action = selected_entries.len() == 1
+            && !selected_entries[0].is_dir
+            && selected_entries[0]
+                .file
+                .path()
+                .is_some_and(|path| archive_kind_for_path(&path).is_some());
         let pictor_action = pictor_desktop_path().is_some()
-            && self.selected_file_entries().iter().any(|entry| {
+            && selected_entries.iter().any(|entry| {
                 entry.is_dir
                     || entry
                         .file
@@ -4164,6 +4177,15 @@ impl AppState {
                 &popover,
                 |state| state.open_selected_with_pictor(),
             ));
+        }
+        if extract_action {
+            menu.append(&context_menu_button(
+                "Extract Here",
+                weak.clone(),
+                &popover,
+                |state| state.extract_selected(),
+            ));
+            menu.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
         }
         menu.append(&context_menu_button(
             "Cut",
@@ -4261,6 +4283,97 @@ impl AppState {
                 }
             }
         });
+    }
+
+    fn extract_selected(self: &Rc<Self>) {
+        let entries = self.selected_file_entries();
+        if entries.len() != 1 {
+            self.status.set_text("Select one archive to extract");
+            return;
+        }
+        let Some(archive) = entries[0].file.path() else {
+            self.status
+                .set_text("Extract Here is available for local archives only");
+            return;
+        };
+        let Some(kind) = archive_kind_for_path(&archive) else {
+            self.status.set_text("This is not a supported archive");
+            return;
+        };
+        let archive_name = archive
+            .file_name()
+            .map(|name| name.to_string_lossy().to_string())
+            .unwrap_or_else(|| "archive".to_string());
+
+        let dialog = adw::MessageDialog::new(
+            Some(&self.window),
+            Some("Extracting"),
+            Some(&format!("Extracting {archive_name}…")),
+        );
+        dialog.set_modal(true);
+        let spinner = gtk::Spinner::new();
+        spinner.start();
+        dialog.set_extra_child(Some(&spinner));
+        dialog.add_response("close", "Close");
+        dialog.set_response_enabled("close", false);
+        dialog.set_close_response("close");
+        dialog.present();
+
+        let (sender, receiver) = mpsc::channel();
+        let archive_for_thread = archive.clone();
+        std::thread::spawn(move || {
+            let result = extraction_command(&archive_for_thread, kind).output();
+            let _ = sender.send(result);
+        });
+
+        let weak = Rc::downgrade(self);
+        let dialog_for_timer = dialog.clone();
+        let spinner_for_timer = spinner.clone();
+        let archive_name_for_timer = archive_name.clone();
+        glib::timeout_add_local(
+            std::time::Duration::from_millis(100),
+            move || match receiver.try_recv() {
+                Ok(Ok(output)) => {
+                    spinner_for_timer.stop();
+                    dialog_for_timer.set_response_enabled("close", true);
+                    if output.status.success() {
+                        dialog_for_timer.set_heading(Some("Extraction Complete"));
+                        dialog_for_timer
+                            .set_body(&format!("Extracted {archive_name_for_timer}"));
+                        if let Some(state) = weak.upgrade() {
+                            state
+                                .status
+                                .set_text(&format!("Extracted {archive_name_for_timer}"));
+                            state.reload_current();
+                        }
+                    } else {
+                        let error = String::from_utf8_lossy(&output.stderr);
+                        dialog_for_timer.set_heading(Some("Extraction Failed"));
+                        dialog_for_timer.set_body(&format!(
+                            "Could not extract archive: {}",
+                            error.trim().lines().next().unwrap_or("extraction failed")
+                        ));
+                    }
+                    ControlFlow::Break
+                }
+                Ok(Err(error)) => {
+                    spinner_for_timer.stop();
+                    dialog_for_timer.set_response_enabled("close", true);
+                    dialog_for_timer.set_heading(Some("Extraction Failed"));
+                    dialog_for_timer
+                        .set_body(&format!("Could not start extraction: {error}"));
+                    ControlFlow::Break
+                }
+                Err(mpsc::TryRecvError::Empty) => ControlFlow::Continue,
+                Err(mpsc::TryRecvError::Disconnected) => {
+                    spinner_for_timer.stop();
+                    dialog_for_timer.set_response_enabled("close", true);
+                    dialog_for_timer.set_heading(Some("Extraction Failed"));
+                    dialog_for_timer.set_body("Extraction process ended unexpectedly");
+                    ControlFlow::Break
+                }
+            },
+        );
     }
 
     fn compress_selected(self: &Rc<Self>) {
@@ -5385,6 +5498,45 @@ fn archive_name_base(input: &str, extension: &str) -> String {
         "Archive".to_string()
     } else {
         name.to_string()
+    }
+}
+
+fn archive_kind_for_path(path: &Path) -> Option<ArchiveKind> {
+    let name = path.file_name()?.to_string_lossy().to_ascii_lowercase();
+    if name.ends_with(".zip") {
+        return Some(ArchiveKind::Zip);
+    }
+    for suffix in [
+        ".tar.xz", ".txz", ".tar.gz", ".tgz", ".tar.bz2", ".tbz2", ".tar.zst", ".tzst", ".tar",
+    ] {
+        if name.ends_with(suffix) {
+            return Some(ArchiveKind::Tar);
+        }
+    }
+    None
+}
+
+fn extraction_command(archive: &Path, kind: ArchiveKind) -> std::process::Command {
+    let destination = archive.parent().unwrap_or_else(|| Path::new("."));
+    match kind {
+        ArchiveKind::Tar => {
+            let mut command = std::process::Command::new("tar");
+            command
+                .arg("-xf")
+                .arg(archive)
+                .arg("-C")
+                .arg(destination);
+            command
+        }
+        ArchiveKind::Zip => {
+            let mut command = std::process::Command::new("unzip");
+            command
+                .arg("-o")
+                .arg(archive)
+                .arg("-d")
+                .arg(destination);
+            command
+        }
     }
 }
 
@@ -8462,6 +8614,64 @@ mod tests {
         assert_eq!(
             std::fs::read_to_string(destination.join("nested").join("child.txt")).unwrap(),
             "child"
+        );
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn archive_kind_recognizes_tar_and_zip_names() {
+        for name in [
+            "Boston.tar.xz",
+            "icons.txz",
+            "theme.tar.gz",
+            "theme.tgz",
+            "theme.tar.bz2",
+            "theme.tbz2",
+            "theme.tar.zst",
+            "theme.tzst",
+            "theme.tar",
+            "THEME.ZIP",
+        ] {
+            let kind = archive_kind_for_path(Path::new(name)).unwrap();
+            if name.eq_ignore_ascii_case("THEME.ZIP") {
+                assert_eq!(kind, ArchiveKind::Zip);
+            } else {
+                assert_eq!(kind, ArchiveKind::Tar, "{name}");
+            }
+        }
+        assert_eq!(archive_kind_for_path(Path::new("notes.txt")), None);
+        assert_eq!(archive_kind_for_path(Path::new("theme.tar.lz")), None);
+    }
+
+    #[test]
+    fn extracts_tar_xz_next_to_the_archive() {
+        let root = temp_fixture();
+        let source = root.join("source");
+        std::fs::create_dir_all(source.join("Boston")).unwrap();
+        std::fs::write(source.join("Boston").join("index.theme"), "icons").unwrap();
+        let archive = root.join("Boston.tar.xz");
+        let status = std::process::Command::new("tar")
+            .arg("-cJf")
+            .arg(&archive)
+            .arg("-C")
+            .arg(&source)
+            .arg("Boston")
+            .status()
+            .unwrap();
+        assert!(status.success());
+        std::fs::remove_dir_all(&source).unwrap();
+
+        let output = extraction_command(&archive, ArchiveKind::Tar)
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert_eq!(
+            std::fs::read_to_string(root.join("Boston").join("index.theme")).unwrap(),
+            "icons"
         );
         std::fs::remove_dir_all(root).unwrap();
     }

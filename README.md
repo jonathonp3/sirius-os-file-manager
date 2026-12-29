@@ -12,7 +12,7 @@ naming pattern used by Pictor, Sagitta, and the other Sirius applications.
 - Binary: `vela`
 - Repository: `sirius-os-file-manager`
 
-**Download:** [Vela 0.1.58 AppImage](https://github.com/jonathonp3/sirius-os-file-manager/releases/download/latest/Vela-0.1.58.AppImage) · [Latest release](https://github.com/jonathonp3/sirius-os-file-manager/releases/tag/latest) · [COPR RPM](https://copr.fedorainfracloud.org/coprs/jonathonp3/sirius-os/)
+**Download:** [Vela 0.1.59 AppImage](https://github.com/jonathonp3/sirius-os-file-manager/releases/download/latest/Vela-0.1.59.AppImage) · [Latest release](https://github.com/jonathonp3/sirius-os-file-manager/releases/tag/latest) · [COPR RPM](https://copr.fedorainfracloud.org/coprs/jonathonp3/sirius-os/)
 
 ## Status
 
@@ -23,7 +23,7 @@ Early development. The initial 0.1 foundation currently provides:
 - GNOME AdwTabBar tabs with per-tab navigate history, New Tab (Ctrl+T), and Close Tab (Ctrl+W)
 - Detailed list and icon views sharing the same file model and multi-selection
 - AppImage packaging and GitHub latest-release workflow for Gearlever
-- Nautilus-style right-click file menu: Open, Open With, Open with Pictor, Cut, Copy, Move to, Copy to, Rename, Compress ZIP, Email, Trash, Delete Permanently, Properties, and Permissions
+- Nautilus-style right-click file menu: Open, Open With, Open with Pictor, Extract Here for archives, Cut, Copy, Move to, Copy to, Rename, Compress, Email, Trash, Delete Permanently, Properties, and Permissions
 - Open with Pictor resolves selected folders recursively into audio/video files before launching Pictor
 - Nautilus-like row spacing in the list view
 - Compact single-line file rows with Name, Size, and Modified columns and a GNOME-style Sort menu for Name, Size, Modified, and Reverse order
@@ -68,6 +68,7 @@ Early development. The initial 0.1 foundation currently provides:
 - Multi-selection with keyboard shortcuts for common file actions
 - Queued copy/move operations in a Nautilus-style progress window with cancellation, completion confirmation, Open Destination, and skip/replace/keep-both conflict handling
 - Context-menu Compress dialog with archive name, TAR (tar.xz) by default, ZIP, or encrypted ZIP, password confirmation, and a background status dialog
+- Right-click Extract Here for TAR (including `.tar.xz`) and ZIP archives, with a progress dialog and error reporting
 - Built-in recursive content search with case, whole-word/partial, and regex toggles
 - Ctrl+F focuses search, and typing starts a debounced search automatically
 - File-content or file-name search mode with file-type/date filters, preset/custom location scope, and size limit
@@ -220,7 +221,9 @@ gvfs-nfs                # optional, for NFS locations
 libsecret
 poppler-utils           # optional, PDF content extraction
 antiword                # optional, legacy DOC extraction
-unzip                   # optional, ODT/DOCX/XLSX extraction
+tar                     # context-menu TAR compression and extraction
+xz                      # TAR.xz compression and extraction
+unzip                   # optional, ODT/DOCX/XLSX extraction and ZIP extraction
 zip                     # optional, context-menu ZIP compression
 xdg-utils               # optional, context-menu email composer
 ```
