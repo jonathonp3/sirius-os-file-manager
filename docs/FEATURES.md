@@ -26,6 +26,7 @@ foundation.
 - [ ] Sorting by type and permissions
 - [x] Sort folders before files by default, with an optional toggle
 - [x] Double-click opens items; single-click selects; Enter opens the selection
+- [x] Reveal a file from Firefox “Show in Folder” and other `org.freedesktop.FileManager1` callers by opening its folder and selecting it
 - [x] Thumbnail previews with asynchronous generation and cache
 - [ ] Folder item counts shown asynchronously in list/status where available
 - [x] Short timestamp format: Today/Yesterday with time, recent weekday, or date
@@ -57,7 +58,7 @@ foundation.
 - [x] Empty-space context menu with new folder, New Document dialog with template selection, open with, open folder with Pictor, console, paste, and select all
 - [x] Ctrl+Z undo for local copy, move, trash/restore, rename, new folder, new document, and compression
 - [x] Compression dialog with archive name, TAR/ZIP/encrypted ZIP methods, and password confirmation
-- [x] Right-click Extract Here for TAR (including `.tar.xz`) and ZIP archives
+- [x] Right-click Extract Here for TAR (including `.tar.xz`) and ZIP archives; select and scroll to the extracted top-level folder
 - [ ] Drag and drop between folders, tabs, and split panes
 - [x] Copy Path
 - [ ] Open Terminal Here

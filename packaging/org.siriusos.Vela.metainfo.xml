@@ -21,6 +21,9 @@
   </categories>
   <url type="homepage">https://github.com/jonathonp3/sirius-os-file-manager</url>
   <releases>
+    <release version="0.1.61" date="2026-12-29">
+      <description><p>Add org.freedesktop.FileManager1 support so Firefox’s Show in Folder opens Vela with the requested file selected, accept file/folder URI arguments, and select the extracted folder after Extract Here.</p></description>
+    </release>
     <release version="0.1.60" date="2026-12-29">
       <description><p>Fix double-click activation in the list and icon views by preventing the empty-space click gesture from consuming row clicks.</p></description>
     </release>

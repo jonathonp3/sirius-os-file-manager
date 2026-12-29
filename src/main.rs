@@ -19,6 +19,27 @@ use libadwaita::prelude::*;
 use walkdir::WalkDir;
 
 const APP_ID: &str = "org.siriusos.Vela";
+const FILE_MANAGER1_NAME: &str = "org.freedesktop.FileManager1";
+const FILE_MANAGER1_PATH: &str = "/org/freedesktop/FileManager1";
+const FILE_MANAGER1_SERVICE_FILE: &str = "org.freedesktop.FileManager1.service";
+const FILE_MANAGER1_XML: &str = r#"
+<node>
+  <interface name="org.freedesktop.FileManager1">
+    <method name="ShowItems">
+      <arg type="as" name="uris" direction="in"/>
+      <arg type="s" name="startup_id" direction="in"/>
+    </method>
+    <method name="ShowFolders">
+      <arg type="as" name="uris" direction="in"/>
+      <arg type="s" name="startup_id" direction="in"/>
+    </method>
+    <method name="ShowItemProperties">
+      <arg type="as" name="uris" direction="in"/>
+      <arg type="s" name="startup_id" direction="in"/>
+    </method>
+  </interface>
+</node>
+"#;
 const FILE_ATTRIBUTES: &str = "standard::name,standard::display-name,standard::type,standard::icon,standard::content-type,standard::is-hidden,standard::size,time::modified";
 const ICON_ZOOM_LEVELS: &[(i32, u32, i32)] = &[
     (32, 56, 10),
@@ -55,6 +76,11 @@ thread_local! {
     static THUMBNAIL_CACHE: RefCell<HashMap<ThumbnailKey, ThumbnailState>> =
         RefCell::new(HashMap::new());
     static THUMBNAIL_WAITERS: RefCell<Vec<ThumbnailWaiter>> = const { RefCell::new(Vec::new()) };
+    static FILE_MANAGER_SERVICE_STARTED: Cell<bool> = const { Cell::new(false) };
+    static FILE_MANAGER_SERVICE_CONNECTION: RefCell<Option<gio::DBusConnection>> =
+        const { RefCell::new(None) };
+    static FILE_MANAGER_SERVICE_NODE: RefCell<Option<gio::DBusNodeInfo>> =
+        const { RefCell::new(None) };
 }
 
 fn shared_settings() -> Rc<RefCell<Settings>> {
@@ -279,6 +305,7 @@ struct AppState {
     file_view_stack: gtk::Stack,
     current_file: RefCell<Option<gio::File>>,
     pending_selection: RefCell<Option<PathBuf>>,
+    pending_extra_selection: RefCell<Vec<PathBuf>>,
     history: RefCell<Vec<String>>,
     history_index: Cell<usize>,
     show_hidden: Cell<bool>,
@@ -352,8 +379,20 @@ fn main() -> glib::ExitCode {
         return glib::ExitCode::SUCCESS;
     }
 
-    let application = adw::Application::builder().application_id(APP_ID).build();
+    let application = adw::Application::builder()
+        .application_id(APP_ID)
+        .flags(gio::ApplicationFlags::HANDLES_OPEN)
+        .build();
     application.connect_activate(build_ui);
+    application.connect_open(|application, files, _| {
+        if CURRENT_APP.with(|slot| slot.borrow().is_none()) {
+            build_ui(application);
+        }
+        let state = CURRENT_APP.with(|slot| slot.borrow().clone());
+        if let Some(state) = state {
+            state.open_external_files(files);
+        }
+    });
     application.run()
 }
 
@@ -850,6 +889,7 @@ fn build_ui(application: &adw::Application) {
         file_view_stack: file_view_stack.clone(),
         current_file: RefCell::new(None),
         pending_selection: RefCell::new(None),
+        pending_extra_selection: RefCell::new(Vec::new()),
         history: RefCell::new(Vec::new()),
         history_index: Cell::new(0),
         show_hidden: Cell::new(settings.show_hidden),
@@ -1554,6 +1594,8 @@ fn build_ui(application: &adw::Application) {
     CURRENT_APP.with(|slot| *slot.borrow_mut() = Some(state.clone()));
     window.present();
     state.navigate_to(gio::File::for_path(glib::home_dir()), true);
+    let _ = ensure_file_manager_activation_file();
+    start_file_manager_service();
 }
 
 impl AppState {
@@ -1861,6 +1903,7 @@ impl AppState {
         }
         self.cancel_search();
         self.pending_selection.borrow_mut().take();
+        self.pending_extra_selection.borrow_mut().clear();
         if !self.search_entry.text().is_empty() {
             self.search_entry.set_text("");
         }
@@ -2909,6 +2952,27 @@ impl AppState {
                             }
                         }
                     }
+                    let extra_selections: Vec<PathBuf> = state
+                        .pending_extra_selection
+                        .borrow_mut()
+                        .drain(..)
+                        .collect();
+                    for path in extra_selections {
+                        for index in 0..state.store.n_items() {
+                            let Some(object) = state.store.item(index) else {
+                                continue;
+                            };
+                            let Some(object) = object.downcast::<BoxedAnyObject>().ok() else {
+                                continue;
+                            };
+                            if object.borrow::<FileEntry>().file.path().as_deref()
+                                == Some(path.as_path())
+                            {
+                                state.file_selection.select_item(index, false);
+                                break;
+                            }
+                        }
+                    }
                 }
                 Err(error) => {
                     state.store.remove_all();
@@ -3429,6 +3493,65 @@ impl AppState {
         for entry in entries {
             self.open_entry(entry);
         }
+    }
+
+    fn open_external_files(self: &Rc<Self>, files: &[gio::File]) {
+        let Some(first) = files.first() else {
+            return;
+        };
+        if first.path().is_some_and(|path| path.is_dir()) {
+            self.navigate_to(first.clone(), true);
+            self.window.present();
+            return;
+        }
+        self.reveal_external_files(files);
+    }
+
+    fn reveal_external_files(self: &Rc<Self>, files: &[gio::File]) {
+        let paths: Vec<PathBuf> = files.iter().filter_map(|file| file.path()).collect();
+        let Some(first) = paths.first().cloned() else {
+            if let Some(first) = files.first() {
+                if let Some(parent) = first.parent() {
+                    self.navigate_to(parent, true);
+                    self.window.present();
+                }
+            }
+            return;
+        };
+        let parent = first
+            .parent()
+            .map(Path::to_path_buf)
+            .unwrap_or_else(|| PathBuf::from("/"));
+        let selections: Vec<PathBuf> = paths
+            .into_iter()
+            .filter(|path| path.parent() == Some(parent.as_path()))
+            .collect();
+        self.navigate_to(gio::File::for_path(&parent), true);
+        if let Some(first) = selections.first() {
+            self.pending_selection.replace(Some(first.clone()));
+        }
+        self.pending_extra_selection.borrow_mut().clear();
+        self.pending_extra_selection
+            .borrow_mut()
+            .extend(selections.into_iter().skip(1));
+        self.window.present();
+    }
+
+    fn open_external_folders(self: &Rc<Self>, files: &[gio::File]) {
+        let Some(first) = files.first() else {
+            return;
+        };
+        if let Some(path) = first.path() {
+            let folder = if path.is_dir() {
+                path
+            } else {
+                path.parent().map(Path::to_path_buf).unwrap_or(path)
+            };
+            self.navigate_to(gio::File::for_path(folder), true);
+        } else {
+            self.navigate_to(first.clone(), true);
+        }
+        self.window.present();
     }
 
     fn set_list_zoom(self: &Rc<Self>, index: usize) {
@@ -4322,18 +4445,20 @@ impl AppState {
         let (sender, receiver) = mpsc::channel();
         let archive_for_thread = archive.clone();
         std::thread::spawn(move || {
+            let roots = archive_top_level_entries(&archive_for_thread, kind);
             let result = extraction_command(&archive_for_thread, kind).output();
-            let _ = sender.send(result);
+            let _ = sender.send((result, roots));
         });
 
         let weak = Rc::downgrade(self);
         let dialog_for_timer = dialog.clone();
         let spinner_for_timer = spinner.clone();
         let archive_name_for_timer = archive_name.clone();
+        let archive_for_timer = archive.clone();
         glib::timeout_add_local(
             std::time::Duration::from_millis(100),
             move || match receiver.try_recv() {
-                Ok(Ok(output)) => {
+                Ok((Ok(output), roots)) => {
                     spinner_for_timer.stop();
                     dialog_for_timer.set_response_enabled("close", true);
                     if output.status.success() {
@@ -4344,6 +4469,11 @@ impl AppState {
                             state
                                 .status
                                 .set_text(&format!("Extracted {archive_name_for_timer}"));
+                            if let Some(selected) =
+                                extraction_selection(&archive_for_timer, &roots)
+                            {
+                                state.pending_selection.replace(Some(selected));
+                            }
                             state.reload_current();
                         }
                     } else {
@@ -4356,7 +4486,7 @@ impl AppState {
                     }
                     ControlFlow::Break
                 }
-                Ok(Err(error)) => {
+                Ok((Err(error), _)) => {
                     spinner_for_timer.stop();
                     dialog_for_timer.set_response_enabled("close", true);
                     dialog_for_timer.set_heading(Some("Extraction Failed"));
@@ -5540,6 +5670,76 @@ fn extraction_command(archive: &Path, kind: ArchiveKind) -> std::process::Comman
     }
 }
 
+fn archive_listing_command(archive: &Path, kind: ArchiveKind) -> std::process::Command {
+    match kind {
+        ArchiveKind::Tar => {
+            let mut command = std::process::Command::new("tar");
+            command.arg("-tf").arg(archive);
+            command
+        }
+        ArchiveKind::Zip => {
+            let mut command = std::process::Command::new("unzip");
+            command.arg("-Z1").arg(archive);
+            command
+        }
+    }
+}
+
+fn parse_archive_top_level_names(listing: &str) -> Vec<String> {
+    let mut names = Vec::new();
+    for line in listing.lines() {
+        let line = line.trim();
+        if line.is_empty() {
+            continue;
+        }
+        let line = line.strip_prefix("./").unwrap_or(line);
+        let line = line.trim_start_matches('/');
+        let Some(first) = line.split('/').next() else {
+            continue;
+        };
+        if first.is_empty() || first == "." || first == ".." {
+            continue;
+        }
+        if !names.iter().any(|name| name == first) {
+            names.push(first.to_string());
+        }
+    }
+    names
+}
+
+fn archive_top_level_entries(archive: &Path, kind: ArchiveKind) -> Vec<String> {
+    let Ok(output) = archive_listing_command(archive, kind).output() else {
+        return Vec::new();
+    };
+    if !output.status.success() {
+        return Vec::new();
+    }
+    parse_archive_top_level_names(&String::from_utf8_lossy(&output.stdout))
+}
+
+fn extraction_selection(archive: &Path, top_level_entries: &[String]) -> Option<PathBuf> {
+    let parent = archive.parent()?;
+    let folders: Vec<PathBuf> = top_level_entries
+        .iter()
+        .map(|name| parent.join(name))
+        .filter(|path| path.is_dir())
+        .collect();
+    if folders.len() == 1 {
+        return folders.into_iter().next();
+    }
+    if folders.is_empty() {
+        let extracted: Vec<PathBuf> = top_level_entries
+            .iter()
+            .map(|name| parent.join(name))
+            .filter(|path| path.exists())
+            .collect();
+        if extracted.len() == 1 {
+            return extracted.into_iter().next();
+        }
+    }
+    None
+}
+
 fn template_files() -> Vec<PathBuf> {
     let Some(directory) = glib::user_special_dir(glib::UserDirectory::Templates) else {
         return Vec::new();
@@ -6633,6 +6833,158 @@ fn vela_desktop_id() -> Option<String> {
     None
 }
 
+fn vela_service_exec(desktop_id: &str) -> Option<String> {
+    let path = glib::user_data_dir()
+        .join("applications")
+        .join(desktop_id);
+    let path = if path.exists() {
+        path
+    } else {
+        Path::new("/usr/share/applications").join(desktop_id)
+    };
+    let exec = std::fs::read_to_string(path).ok().and_then(|text| {
+        text.lines().find_map(|line| {
+            line.strip_prefix("Exec=").map(|exec| {
+                exec.replace("%U", "")
+                    .replace("%u", "")
+                    .replace("%F", "")
+                    .replace("%f", "")
+                    .trim()
+                    .to_string()
+            })
+        })
+    });
+    if let Some(exec) = exec.filter(|exec| !exec.is_empty()) {
+        return Some(exec);
+    }
+    std::env::var_os("APPIMAGE")
+        .map(PathBuf::from)
+        .or_else(|| std::env::current_exe().ok())
+        .map(|path| path.to_string_lossy().to_string())
+}
+
+fn ensure_file_manager_activation_file() -> Result<(), String> {
+    let Some(desktop_id) = current_default_file_manager() else {
+        return Ok(());
+    };
+    if !matches!(
+        desktop_id.as_str(),
+        "vela.desktop" | "org.siriusos.Vela.desktop"
+    ) {
+        return Ok(());
+    }
+    let exec = vela_service_exec(&desktop_id)
+        .ok_or_else(|| "Could not determine how to launch Vela".to_string())?;
+    let path = glib::user_data_dir()
+        .join("dbus-1/services")
+        .join(FILE_MANAGER1_SERVICE_FILE);
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)
+            .map_err(|error| format!("Could not create D-Bus service directory: {error}"))?;
+    }
+    let contents = format!(
+        "[D-BUS Service]\nName={FILE_MANAGER1_NAME}\nExec={exec}\n"
+    );
+    if std::fs::read_to_string(&path).ok().as_deref() != Some(contents.as_str()) {
+        std::fs::write(&path, contents)
+            .map_err(|error| format!("Could not write the file-manager activation file: {error}"))?;
+    }
+    let _ = std::process::Command::new("gdbus")
+        .args([
+            "call",
+            "--session",
+            "--dest",
+            "org.freedesktop.DBus",
+            "--object-path",
+            "/org/freedesktop/DBus",
+            "--method",
+            "org.freedesktop.DBus.ReloadConfig",
+        ])
+        .output();
+    Ok(())
+}
+
+fn file_manager1_uris(parameters: &glib::Variant) -> Option<Vec<gio::File>> {
+    let (uris, _startup_id) = parameters.get::<(Vec<String>, String)>()?;
+    Some(
+        uris.into_iter()
+            .map(|uri| gio::File::for_uri(&uri))
+            .collect(),
+    )
+}
+
+fn start_file_manager_service() {
+    if FILE_MANAGER_SERVICE_STARTED.with(Cell::get) {
+        return;
+    }
+    FILE_MANAGER_SERVICE_STARTED.with(|started| started.set(true));
+    let Ok(connection) = gio::bus_get_sync(gio::BusType::Session, None::<&gio::Cancellable>)
+    else {
+        return;
+    };
+    let Ok(node) = gio::DBusNodeInfo::for_xml(FILE_MANAGER1_XML) else {
+        return;
+    };
+    let Some(interface) = node.lookup_interface(FILE_MANAGER1_NAME) else {
+        return;
+    };
+    let registered = connection
+        .register_object(FILE_MANAGER1_PATH, &interface)
+        .method_call(
+            move |_connection, _sender, _object_path, _interface_name, method, parameters, invocation| {
+                let Some(files) = file_manager1_uris(&parameters) else {
+                    invocation.return_dbus_error(
+                        "org.freedesktop.FileManager1.InvalidArguments",
+                        "Expected a list of URIs and a startup ID",
+                    );
+                    return;
+                };
+                let handled = match method {
+                    "ShowItems" | "ShowItemProperties" => {
+                        let state = CURRENT_APP.with(|slot| slot.borrow().clone());
+                        if let Some(state) = state {
+                            state.reveal_external_files(&files);
+                            true
+                        } else {
+                            false
+                        }
+                    }
+                    "ShowFolders" => {
+                        let state = CURRENT_APP.with(|slot| slot.borrow().clone());
+                        if let Some(state) = state {
+                            state.open_external_folders(&files);
+                            true
+                        } else {
+                            false
+                        }
+                    }
+                    _ => false,
+                };
+                if handled {
+                    invocation.return_value(None);
+                } else {
+                    invocation.return_dbus_error(
+                        "org.freedesktop.FileManager1.NotHandled",
+                        "Vela could not handle this file-manager request",
+                    );
+                }
+            },
+        )
+        .build();
+    if registered.is_err() {
+        return;
+    }
+    let _owner = gio::bus_own_name_on_connection(
+        &connection,
+        FILE_MANAGER1_NAME,
+        gio::BusNameOwnerFlags::NONE,
+        |_, _| {},
+        |_, _| {},
+    );
+    FILE_MANAGER_SERVICE_CONNECTION.with(|slot| *slot.borrow_mut() = Some(connection));
+    FILE_MANAGER_SERVICE_NODE.with(|slot| *slot.borrow_mut() = Some(node));
+}
+
 fn current_default_file_manager() -> Option<String> {
     let output = std::process::Command::new("gio")
         .args(["mime", "inode/directory"])
@@ -6640,7 +6992,11 @@ fn current_default_file_manager() -> Option<String> {
         .ok()?;
     let text = String::from_utf8_lossy(&output.stdout);
     let first_line = text.lines().next()?;
-    let desktop_id = first_line.split('"').nth(1)?;
+    let (_, desktop_id) = first_line.rsplit_once(": ")?;
+    let desktop_id = desktop_id.trim();
+    if desktop_id.is_empty() || desktop_id.starts_with('(') {
+        return None;
+    }
     Some(desktop_id.to_string())
 }
 
@@ -6672,6 +7028,7 @@ fn set_vela_as_default_file_manager() -> Result<String, String> {
         .output();
     if let Ok(output) = &gio_result {
         if output.status.success() {
+            let _ = ensure_file_manager_activation_file();
             return Ok(desktop_id);
         }
     }
@@ -6679,7 +7036,10 @@ fn set_vela_as_default_file_manager() -> Result<String, String> {
         .args(["default", &desktop_id, "inode/directory"])
         .output();
     match xdg_result {
-        Ok(output) if output.status.success() => Ok(desktop_id),
+        Ok(output) if output.status.success() => {
+            let _ = ensure_file_manager_activation_file();
+            Ok(desktop_id)
+        }
         Ok(output) => {
             let message = String::from_utf8_lossy(&output.stderr).trim().to_string();
             Err(if message.is_empty() {
@@ -8677,6 +9037,39 @@ mod tests {
         assert_eq!(
             std::fs::read_to_string(root.join("Boston").join("index.theme")).unwrap(),
             "icons"
+        );
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn parses_archive_top_level_names() {
+        assert_eq!(
+            parse_archive_top_level_names(
+                "./Boston/index.theme\n./Boston/icons/a.svg\nREADME.txt\n/absolute/file\n"
+            ),
+            vec!["Boston".to_string(), "README.txt".to_string(), "absolute".to_string()]
+        );
+    }
+
+    #[test]
+    fn selects_the_single_extracted_folder() {
+        let root = temp_fixture();
+        std::fs::create_dir_all(root.join("Boston")).unwrap();
+        let archive = root.join("Boston.tar.xz");
+        assert_eq!(
+            extraction_selection(
+                &archive,
+                &["Boston".to_string(), "readme.txt".to_string()]
+            ),
+            Some(root.join("Boston"))
+        );
+        std::fs::create_dir_all(root.join("Other")).unwrap();
+        assert_eq!(
+            extraction_selection(
+                &archive,
+                &["Boston".to_string(), "Other".to_string()]
+            ),
+            None
         );
         std::fs::remove_dir_all(root).unwrap();
     }

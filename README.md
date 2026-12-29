@@ -12,7 +12,7 @@ naming pattern used by Pictor, Sagitta, and the other Sirius applications.
 - Binary: `vela`
 - Repository: `sirius-os-file-manager`
 
-**Download:** [Vela 0.1.60 AppImage](https://github.com/jonathonp3/sirius-os-file-manager/releases/download/latest/Vela-0.1.60.AppImage) · [Latest release](https://github.com/jonathonp3/sirius-os-file-manager/releases/tag/latest) · [COPR RPM](https://copr.fedorainfracloud.org/coprs/jonathonp3/sirius-os/)
+**Download:** [Vela 0.1.61 AppImage](https://github.com/jonathonp3/sirius-os-file-manager/releases/download/latest/Vela-0.1.61.AppImage) · [Latest release](https://github.com/jonathonp3/sirius-os-file-manager/releases/tag/latest) · [COPR RPM](https://copr.fedorainfracloud.org/coprs/jonathonp3/sirius-os/)
 
 ## Status
 
@@ -43,6 +43,7 @@ Early development. The initial 0.1 foundation currently provides:
 - Deleting or moving items to Trash removes the rows in place and keeps the current scroll position
 - Remembers window size across launches
 - Double-click opens folders in Vela and files in the default application
+- Reveal files from Firefox “Show in Folder” and other `org.freedesktop.FileManager1` callers: Vela opens the folder and selects the requested file; also handles file and folder URI arguments from desktop launches
 - Open With can launch the chosen application for one or more files and set it as the default for their shared file type
 - Home, common XDG folders, Other Locations, Network, Trash, and mounted-drive sidebar shortcuts
 - Settings option to show or hide fstab-mounted internal drives while keeping removable USB drives visible
@@ -68,7 +69,7 @@ Early development. The initial 0.1 foundation currently provides:
 - Multi-selection with keyboard shortcuts for common file actions
 - Queued copy/move operations in a Nautilus-style progress window with cancellation, completion confirmation, Open Destination, and skip/replace/keep-both conflict handling
 - Context-menu Compress dialog with archive name, TAR (tar.xz) by default, ZIP, or encrypted ZIP, password confirmation, and a background status dialog
-- Right-click Extract Here for TAR (including `.tar.xz`) and ZIP archives, with a progress dialog and error reporting
+- Right-click Extract Here for TAR (including `.tar.xz`) and ZIP archives, with a progress dialog and error reporting; after extraction the single top-level folder is selected and scrolled into view
 - Built-in recursive content search with case, whole-word/partial, and regex toggles
 - Ctrl+F focuses search, and typing starts a debounced search automatically
 - File-content or file-name search mode with file-type/date filters, preset/custom location scope, and size limit

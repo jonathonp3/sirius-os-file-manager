@@ -77,6 +77,8 @@ install -Dpm0644 packaging/org.siriusos.Vela.png \
   %{buildroot}%{_datadir}/icons/hicolor/256x256/apps/org.siriusos.Vela.png
 install -Dpm0644 packaging/org.siriusos.Vela.metainfo.xml \
   %{buildroot}%{_datadir}/metainfo/org.siriusos.Vela.metainfo.xml
+install -Dpm0644 packaging/org.freedesktop.FileManager1.service \
+  %{buildroot}%{_datadir}/dbus-1/services/org.freedesktop.FileManager1.service
 
 %post
 update-desktop-database -q %{_datadir}/applications 2>/dev/null || :
@@ -94,10 +96,17 @@ appstreamcli refresh-cache --force 2>/dev/null || :
 %{_datadir}/icons/hicolor/scalable/apps/org.siriusos.Vela.svg
 %{_datadir}/icons/hicolor/256x256/apps/org.siriusos.Vela.png
 %{_datadir}/metainfo/org.siriusos.Vela.metainfo.xml
+%{_datadir}/dbus-1/services/org.freedesktop.FileManager1.service
 %license LICENSE
 %doc README.md docs
 
 %changelog
+* Tue Dec 29 2026 Jonathon P <jonathon@sirius-os> - 0.1.61-1
+- Add org.freedesktop.FileManager1 support so Firefox’s Show in Folder opens
+  Vela with the requested file selected.
+- Accept file/folder URI arguments from desktop launches.
+- Select and scroll to the extracted folder after Extract Here.
+
 * Tue Dec 29 2026 Jonathon P <jonathon@sirius-os> - 0.1.60-1
 - Fix double-click activation in the list and icon views by preventing the
   empty-space click gesture from consuming row clicks.
