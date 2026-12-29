@@ -101,6 +101,13 @@ appstreamcli refresh-cache --force 2>/dev/null || :
 %doc README.md docs
 
 %changelog
+* Tue Dec 29 2026 Jonathon P <jonathon@sirius-os> - 0.1.62-1
+- Fix double-click and other actions in older windows by keeping per-window
+  AppState alive instead of replacing a single global state.
+- Route gestures, context menus, zoom binds, and FileManager1 requests to the
+  correct window.
+- Quit only when the last main window closes.
+
 * Tue Dec 29 2026 Jonathon P <jonathon@sirius-os> - 0.1.61-1
 - Add org.freedesktop.FileManager1 support so Firefox’s Show in Folder opens
   Vela with the requested file selected.

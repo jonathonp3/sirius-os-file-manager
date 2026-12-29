@@ -21,6 +21,9 @@
   </categories>
   <url type="homepage">https://github.com/jonathonp3/sirius-os-file-manager</url>
   <releases>
+    <release version="0.1.62" date="2026-12-29">
+      <description><p>Fix multi-window behavior: keep every window’s state alive, route row and context-menu actions to the window they came from, preserve the active window for external open requests, and quit Vela only when the last window closes.</p></description>
+    </release>
     <release version="0.1.61" date="2026-12-29">
       <description><p>Add org.freedesktop.FileManager1 support so Firefox’s Show in Folder opens Vela with the requested file selected, accept file/folder URI arguments, and select the extracted folder after Extract Here.</p></description>
     </release>

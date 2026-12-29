@@ -69,7 +69,7 @@ use connections::ConnectionStore;
 use settings::Settings;
 
 thread_local! {
-    static CURRENT_APP: RefCell<Option<Rc<AppState>>> = const { RefCell::new(None) };
+    static WINDOW_STATES: RefCell<Vec<Rc<AppState>>> = RefCell::new(Vec::new());
     static SHARED_SETTINGS: RefCell<Option<Rc<RefCell<Settings>>>> = const { RefCell::new(None) };
     static THEME_PROVIDER: RefCell<Option<gtk::CssProvider>> = const { RefCell::new(None) };
     static THEME_PROVIDER_ATTACHED: Cell<bool> = const { Cell::new(false) };
@@ -373,6 +373,47 @@ struct AppState {
     search_debounce: RefCell<Option<glib::SourceId>>,
 }
 
+fn register_window_state(state: &Rc<AppState>) {
+    WINDOW_STATES.with(|states| states.borrow_mut().push(state.clone()));
+}
+
+fn state_for_window<W: IsA<gtk::Window>>(window: &W) -> Option<Rc<AppState>> {
+    let window = window.upcast_ref::<gtk::Window>();
+    WINDOW_STATES.with(|states| {
+        states
+            .borrow()
+            .iter()
+            .find(|state| state.window.upcast_ref::<gtk::Window>() == window)
+            .cloned()
+    })
+}
+
+fn state_for_widget<W: IsA<gtk::Widget>>(widget: &W) -> Option<Rc<AppState>> {
+    let root = widget.root()?;
+    let window = root.downcast::<gtk::Window>().ok()?;
+    state_for_window(&window)
+}
+
+fn active_window_state() -> Option<Rc<AppState>> {
+    WINDOW_STATES.with(|states| {
+        let states = states.borrow();
+        states
+            .iter()
+            .find(|state| state.window.is_active())
+            .cloned()
+            .or_else(|| states.last().cloned())
+    })
+}
+
+fn remove_window_state<W: IsA<gtk::Window>>(window: &W) -> usize {
+    let window = window.upcast_ref::<gtk::Window>();
+    WINDOW_STATES.with(|states| {
+        let mut states = states.borrow_mut();
+        states.retain(|state| state.window.upcast_ref::<gtk::Window>() != window);
+        states.len()
+    })
+}
+
 fn main() -> glib::ExitCode {
     if std::env::args().any(|argument| argument == "--version") {
         println!("vela {}", env!("CARGO_PKG_VERSION"));
@@ -385,11 +426,10 @@ fn main() -> glib::ExitCode {
         .build();
     application.connect_activate(build_ui);
     application.connect_open(|application, files, _| {
-        if CURRENT_APP.with(|slot| slot.borrow().is_none()) {
+        if active_window_state().is_none() {
             build_ui(application);
         }
-        let state = CURRENT_APP.with(|slot| slot.borrow().clone());
-        if let Some(state) = state {
+        if let Some(state) = active_window_state() {
             state.open_external_files(files);
         }
     });
@@ -1570,11 +1610,10 @@ fn build_ui(application: &adw::Application) {
                 state.save_settings();
             }
         }
-        // The hidden File Operations window is attached to this application,
-        // so closing the main window otherwise leaves Vela running with no
-        // visible window and blocks Gearlever from replacing the AppImage.
-        if let Some(application) = window.application() {
-            application.quit();
+        if remove_window_state(window) == 0 {
+            if let Some(application) = window.application() {
+                application.quit();
+            }
         }
         glib::Propagation::Proceed
     });
@@ -1591,7 +1630,7 @@ fn build_ui(application: &adw::Application) {
         });
     }
 
-    CURRENT_APP.with(|slot| *slot.borrow_mut() = Some(state.clone()));
+    register_window_state(&state);
     window.present();
     state.navigate_to(gio::File::for_path(glib::home_dir()), true);
     let _ = ensure_file_manager_activation_file();
@@ -5458,16 +5497,17 @@ impl AppState {
         let source_path = hit.path.clone();
         self.status
             .set_text("Converting office document for match navigation…");
+        let weak_window = glib::SendWeakRef::from(self.window.downgrade());
         std::thread::spawn(move || {
             let result = convert_office_to_pdf(&source_path).and_then(|pdf| {
                 search::find_page_in_pdf(&pdf, &query, &options).map(|page| (pdf, page))
             });
             glib::MainContext::default().invoke(move || {
-                CURRENT_APP.with(|slot| {
-                    if let Some(state) = slot.borrow().clone() {
+                if let Some(window) = weak_window.upgrade() {
+                    if let Some(state) = state_for_window(&window) {
                         state.finish_office_jump(result);
                     }
-                });
+                }
             });
         });
     }
@@ -6005,7 +6045,7 @@ where
             gesture.set_state(gtk::EventSequenceState::Denied);
             return;
         }
-        let Some(state) = CURRENT_APP.with(|slot| slot.borrow().clone()) else {
+        let Some(state) = state_for_widget(&view_for_context) else {
             return;
         };
         state.show_empty_context_menu(view_for_context.upcast_ref::<gtk::Widget>(), x, y);
@@ -6025,7 +6065,7 @@ where
             gesture.set_state(gtk::EventSequenceState::Denied);
             return;
         }
-        if let Some(state) = CURRENT_APP.with(|slot| slot.borrow().clone()) {
+        if let Some(state) = state_for_widget(&view_for_click) {
             state.file_selection.unselect_all();
         }
     });
@@ -6038,7 +6078,7 @@ fn attach_file_context_menu(row: &gtk::Box, list_item: &gtk::ListItem) {
     let list_item = list_item.clone();
     let popover_parent = row.clone();
     gesture.connect_pressed(move |_, _, x, y| {
-        let Some(state) = CURRENT_APP.with(|slot| slot.borrow().clone()) else {
+        let Some(state) = state_for_widget(&popover_parent) else {
             return;
         };
         let position = list_item.position();
@@ -6083,8 +6123,9 @@ fn attach_file_drag_source(row: &gtk::Box, list_item: &gtk::ListItem) {
     let drag_source = gtk::DragSource::new();
     drag_source.set_actions(gtk::gdk::DragAction::COPY);
     let list_item_for_drag = list_item.clone();
+    let row_for_drag = row.clone();
     drag_source.connect_prepare(move |_, _, _| {
-        let Some(state) = CURRENT_APP.with(|slot| slot.borrow().clone()) else {
+        let Some(state) = state_for_widget(&row_for_drag) else {
             return None;
         };
         let position = list_item_for_drag.position();
@@ -6146,8 +6187,10 @@ fn file_list_factory() -> gtk::SignalListItemFactory {
         let Some((icon, name, size, modified)) = row_widgets(list_item) else {
             return;
         };
-        let zoom = CURRENT_APP
-            .with(|slot| slot.borrow().as_ref().map(|state| state.list_zoom.get()))
+        let zoom = list_item
+            .child()
+            .and_then(|child| state_for_widget(&child))
+            .map(|state| state.list_zoom.get())
             .unwrap_or(DEFAULT_LIST_ZOOM)
             .min(LIST_ZOOM_LEVELS.len().saturating_sub(1));
         bind_entry_icon(list_item, &entry, &icon, LIST_ZOOM_LEVELS[zoom]);
@@ -6216,8 +6259,10 @@ fn icon_grid_factory() -> gtk::SignalListItemFactory {
         else {
             return;
         };
-        let zoom = CURRENT_APP
-            .with(|slot| slot.borrow().as_ref().map(|state| state.icon_zoom.get()))
+        let zoom = list_item
+            .child()
+            .and_then(|child| state_for_widget(&child))
+            .map(|state| state.icon_zoom.get())
             .unwrap_or(DEFAULT_ICON_ZOOM)
             .min(ICON_ZOOM_LEVELS.len().saturating_sub(1));
         let (icon_size, cell_width, label_chars) = ICON_ZOOM_LEVELS[zoom];
@@ -6941,8 +6986,7 @@ fn start_file_manager_service() {
                 };
                 let handled = match method {
                     "ShowItems" | "ShowItemProperties" => {
-                        let state = CURRENT_APP.with(|slot| slot.borrow().clone());
-                        if let Some(state) = state {
+                        if let Some(state) = active_window_state() {
                             state.reveal_external_files(&files);
                             true
                         } else {
@@ -6950,8 +6994,7 @@ fn start_file_manager_service() {
                         }
                     }
                     "ShowFolders" => {
-                        let state = CURRENT_APP.with(|slot| slot.borrow().clone());
-                        if let Some(state) = state {
+                        if let Some(state) = active_window_state() {
                             state.open_external_folders(&files);
                             true
                         } else {
@@ -7282,7 +7325,7 @@ fn place_row(place: &Place) -> gtk::ListBoxRow {
     gesture.set_button(gtk::gdk::BUTTON_SECONDARY);
     let row_for_gesture = row.clone();
     gesture.connect_pressed(move |_, _, x, y| {
-        let Some(state) = CURRENT_APP.with(|slot| slot.borrow().clone()) else {
+        let Some(state) = state_for_widget(&row_for_gesture) else {
             return;
         };
         let index = row_for_gesture.index();
@@ -7337,7 +7380,7 @@ fn place_row(place: &Place) -> gtk::ListBoxRow {
             let Some(source_uri) = value.get::<String>().ok() else {
                 return false;
             };
-            let Some(state) = CURRENT_APP.with(|slot| slot.borrow().clone()) else {
+            let Some(state) = state_for_widget(&row_for_drop) else {
                 return false;
             };
             let after = y > f64::from(row_for_drop.height().max(1)) / 2.0;
