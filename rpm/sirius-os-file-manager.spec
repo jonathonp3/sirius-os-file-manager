@@ -98,6 +98,10 @@ appstreamcli refresh-cache --force 2>/dev/null || :
 %doc README.md docs
 
 %changelog
+* Tue Dec 29 2026 Jonathon P <jonathon@sirius-os> - 0.1.60-1
+- Fix double-click activation in the list and icon views by preventing the
+  empty-space click gesture from consuming row clicks.
+
 * Tue Dec 29 2026 Jonathon P <jonathon@sirius-os> - 0.1.59-1
 - Add right-click Extract Here for TAR archives, including .tar.xz, and ZIP
   archives.

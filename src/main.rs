@@ -5796,11 +5796,13 @@ where
     let context_gesture = gtk::GestureClick::new();
     context_gesture.set_button(gtk::gdk::BUTTON_SECONDARY);
     let view_for_context = view.clone();
-    context_gesture.connect_pressed(move |_, _, x, y| {
+    context_gesture.connect_pressed(move |gesture, _, x, y| {
         let Some(picked) = view_for_context.pick(x, y, gtk::PickFlags::DEFAULT) else {
             return;
         };
         if picked_is_file_row(&picked) {
+            // Let the row's own context gesture and the list view handle it.
+            gesture.set_state(gtk::EventSequenceState::Denied);
             return;
         }
         let Some(state) = CURRENT_APP.with(|slot| slot.borrow().clone()) else {
@@ -5813,11 +5815,14 @@ where
     let click_gesture = gtk::GestureClick::new();
     click_gesture.set_button(gtk::gdk::BUTTON_PRIMARY);
     let view_for_click = view.clone();
-    click_gesture.connect_pressed(move |_, _, x, y| {
+    click_gesture.connect_pressed(move |gesture, _, x, y| {
         let Some(picked) = view_for_click.pick(x, y, gtk::PickFlags::DEFAULT) else {
             return;
         };
         if picked_is_file_row(&picked) {
+            // Row clicks must reach GtkListView's activation gesture; without
+            // denying here this view-level gesture swallows double-clicks.
+            gesture.set_state(gtk::EventSequenceState::Denied);
             return;
         }
         if let Some(state) = CURRENT_APP.with(|slot| slot.borrow().clone()) {
