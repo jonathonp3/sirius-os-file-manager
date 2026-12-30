@@ -21,6 +21,9 @@
   </categories>
   <url type="homepage">https://github.com/jonathonp3/sirius-os-file-manager</url>
   <releases>
+    <release version="0.1.64" date="2026-12-30">
+      <description><p>Add bundled Ant, Ant-Nebula, and Ant-Bloody libadwaita color overlays to automatic theme matching.</p></description>
+    </release>
     <release version="0.1.63" date="2026-12-30">
       <description><p>Add automatic Sweet libadwaita color overlays: match GNOME’s GTK theme and light/dark scheme with bundled variants, optionally load per-user overlays from theme directories, and keep the manual CSS picker as an override.</p></description>
     </release>

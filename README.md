@@ -12,7 +12,7 @@ naming pattern used by Pictor, Sagitta, and the other Sirius applications.
 - Binary: `vela`
 - Repository: `sirius-os-file-manager`
 
-**Download:** [Vela 0.1.63 AppImage](https://github.com/jonathonp3/sirius-os-file-manager/releases/download/latest/Vela-0.1.63.AppImage) · [Latest release](https://github.com/jonathonp3/sirius-os-file-manager/releases/tag/latest) · [COPR RPM](https://copr.fedorainfracloud.org/coprs/jonathonp3/sirius-os/)
+**Download:** [Vela 0.1.64 AppImage](https://github.com/jonathonp3/sirius-os-file-manager/releases/download/latest/Vela-0.1.64.AppImage) · [Latest release](https://github.com/jonathonp3/sirius-os-file-manager/releases/tag/latest) · [COPR RPM](https://copr.fedorainfracloud.org/coprs/jonathonp3/sirius-os/)
 
 ## Status
 
@@ -37,7 +37,7 @@ Early development. The initial 0.1 foundation currently provides:
 - Ctrl+Z undo for local copy, move, trash/restore, rename, new-folder, new-document, and compress operations
 - Settings window for persisted hidden-file, folder-first, icon-view, and search-index defaults
 - About window with version, developer, website, and license information
-- Automatic Sweet color overlays for libadwaita, matched to GNOME’s current GTK theme and light/dark mode; bundled variants, optional per-user theme-directory overrides, and a manual CSS theme file picker override
+- Automatic Sweet and Ant color overlays for libadwaita, matched to GNOME’s current GTK theme and light/dark mode; bundled variants, optional per-user theme-directory overrides, and a manual CSS theme file picker override
 - Folder-first sorting option, hidden-file toggle with Ctrl+H, short timestamps, file type/size details
 - Delete moves selected files to Trash; Shift+Delete permanently deletes
 - Deleting or moving items to Trash removes the rows in place and keeps the current scroll position
@@ -190,7 +190,7 @@ regression.
 
 ## Theme matching
 
-Vela keeps libadwaita’s layout and controls. For Sweet color palettes, Vela can
+Vela keeps libadwaita’s layout and controls. For Sweet and Ant color palettes, Vela can
 apply a libadwaita-compatible CSS overlay based on GNOME’s current `gtk-theme`
 and light/dark color scheme.
 
@@ -202,7 +202,8 @@ When **Settings → Appearance → Theme file** has no manual file selected:
    `/usr/share/themes`-style paths).
 2. If none is found, Vela uses its bundled Sweet overlays for `Sweet`,
    `Sweet-Ambar`, `Sweet-Ambar-Blue`, `Sweet-Ambar-Blue-Dark`, `Sweet-Dark`,
-   and `Sweet-mars`.
+   and `Sweet-mars`, plus the Ant overlays for `Ant`, `Ant-Nebula`, and
+   `Ant-Bloody`.
 3. Otherwise Vela uses libadwaita’s built-in colors.
 
 Selecting a CSS file under **Theme file** overrides automatic matching. The

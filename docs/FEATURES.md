@@ -37,7 +37,7 @@ foundation.
 - [ ] Sidebar: bookmarks, mounted drives, and removable media
 - [x] Global persisted view and search settings
 - [x] Custom CSS theme file picker in Settings
-- [x] Automatic Sweet libadwaita color overlays matched to GNOME’s GTK theme and light/dark mode, with bundled variants and theme-directory overrides
+- [x] Automatic Sweet and Ant libadwaita color overlays matched to GNOME’s GTK theme and light/dark mode, with bundled variants and theme-directory overrides
 - [x] Settings window and About dialog
 - [ ] Per-folder view preferences
 

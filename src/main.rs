@@ -142,6 +142,21 @@ const BUNDLED_THEMES: &[BundledTheme] = &[
         light: None,
         dark: include_str!("../themes/libadwaita/Sweet-mars/dark.css"),
     },
+    BundledTheme {
+        name: "Ant",
+        light: Some(include_str!("../themes/libadwaita/Ant/light.css")),
+        dark: include_str!("../themes/libadwaita/Ant/dark.css"),
+    },
+    BundledTheme {
+        name: "Ant-Nebula",
+        light: Some(include_str!("../themes/libadwaita/Ant-Nebula/light.css")),
+        dark: include_str!("../themes/libadwaita/Ant-Nebula/dark.css"),
+    },
+    BundledTheme {
+        name: "Ant-Bloody",
+        light: Some(include_str!("../themes/libadwaita/Ant-Bloody/light.css")),
+        dark: include_str!("../themes/libadwaita/Ant-Bloody/dark.css"),
+    },
 ];
 
 enum ThemeCss {
@@ -8742,6 +8757,9 @@ mod tests {
             "Sweet-Ambar-Blue-Dark",
             "Sweet-Dark",
             "Sweet-mars",
+            "Ant",
+            "Ant-Nebula",
+            "Ant-Bloody",
         ] {
             assert!(bundled_theme(theme, true).is_some(), "{theme} dark");
         }

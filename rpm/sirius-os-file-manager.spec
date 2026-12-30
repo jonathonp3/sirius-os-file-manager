@@ -101,6 +101,10 @@ appstreamcli refresh-cache --force 2>/dev/null || :
 %doc README.md docs
 
 %changelog
+* Wed Dec 30 2026 Jonathon P <jonathon@sirius-os> - 0.1.64-1
+- Add bundled Ant, Ant-Nebula, and Ant-Bloody libadwaita color overlays to
+  automatic theme matching.
+
 * Wed Dec 30 2026 Jonathon P <jonathon@sirius-os> - 0.1.63-1
 - Add automatic Sweet libadwaita color overlays matched to the GNOME GTK theme
   and light/dark mode, with bundled variants, theme-directory overrides, live
