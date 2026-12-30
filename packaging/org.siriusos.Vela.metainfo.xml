@@ -21,6 +21,9 @@
   </categories>
   <url type="homepage">https://github.com/jonathonp3/sirius-os-file-manager</url>
   <releases>
+    <release version="0.1.65" date="2026-12-30">
+      <description><p>Add bundled Space-light and Space-dark libadwaita color overlays to automatic theme matching.</p></description>
+    </release>
     <release version="0.1.64" date="2026-12-30">
       <description><p>Add bundled Ant, Ant-Nebula, and Ant-Bloody libadwaita color overlays to automatic theme matching.</p></description>
     </release>
