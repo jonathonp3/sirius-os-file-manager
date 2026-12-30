@@ -21,6 +21,9 @@
   </categories>
   <url type="homepage">https://github.com/jonathonp3/sirius-os-file-manager</url>
   <releases>
+    <release version="0.1.63" date="2026-12-30">
+      <description><p>Add automatic Sweet libadwaita color overlays: match GNOME’s GTK theme and light/dark scheme with bundled variants, optionally load per-user overlays from theme directories, and keep the manual CSS picker as an override.</p></description>
+    </release>
     <release version="0.1.62" date="2026-12-29">
       <description><p>Fix multi-window behavior: keep every window’s state alive, route row and context-menu actions to the window they came from, preserve the active window for external open requests, and quit Vela only when the last window closes.</p></description>
     </release>

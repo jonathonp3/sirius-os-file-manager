@@ -103,6 +103,164 @@ fn shared_theme_provider() -> gtk::CssProvider {
     })
 }
 
+struct BundledTheme {
+    name: &'static str,
+    light: Option<&'static str>,
+    dark: &'static str,
+}
+
+const BUNDLED_THEMES: &[BundledTheme] = &[
+    BundledTheme {
+        name: "Sweet",
+        light: Some(include_str!("../themes/libadwaita/Sweet/light.css")),
+        dark: include_str!("../themes/libadwaita/Sweet/dark.css"),
+    },
+    BundledTheme {
+        name: "Sweet-Ambar",
+        light: Some(include_str!("../themes/libadwaita/Sweet-Ambar/light.css")),
+        dark: include_str!("../themes/libadwaita/Sweet-Ambar/dark.css"),
+    },
+    BundledTheme {
+        name: "Sweet-Ambar-Blue",
+        light: Some(include_str!(
+            "../themes/libadwaita/Sweet-Ambar-Blue/light.css"
+        )),
+        dark: include_str!("../themes/libadwaita/Sweet-Ambar-Blue/dark.css"),
+    },
+    BundledTheme {
+        name: "Sweet-Ambar-Blue-Dark",
+        light: None,
+        dark: include_str!("../themes/libadwaita/Sweet-Ambar-Blue-Dark/dark.css"),
+    },
+    BundledTheme {
+        name: "Sweet-Dark",
+        light: None,
+        dark: include_str!("../themes/libadwaita/Sweet-Dark/dark.css"),
+    },
+    BundledTheme {
+        name: "Sweet-mars",
+        light: None,
+        dark: include_str!("../themes/libadwaita/Sweet-mars/dark.css"),
+    },
+];
+
+enum ThemeCss {
+    File(PathBuf),
+    Text(&'static str),
+}
+
+struct ResolvedTheme {
+    css: Option<ThemeCss>,
+    status: String,
+}
+
+fn theme_overlay_dirs() -> Vec<PathBuf> {
+    let mut dirs = vec![
+        glib::user_data_dir().join("themes"),
+        glib::home_dir().join(".themes"),
+    ];
+    dirs.extend(
+        glib::system_data_dirs()
+            .into_iter()
+            .map(|directory| directory.join("themes")),
+    );
+    dirs
+}
+
+fn safe_theme_name(theme_name: &str) -> bool {
+    !theme_name.is_empty() && theme_name != "." && theme_name != ".." && !theme_name.contains('/')
+}
+
+fn find_theme_directory_overlay_in(
+    theme_dirs: &[PathBuf],
+    theme_name: &str,
+    dark: bool,
+) -> Option<(PathBuf, bool)> {
+    if !safe_theme_name(theme_name) {
+        return None;
+    }
+    let preferred = if dark { "dark.css" } else { "light.css" };
+    let fallback = if dark { "light.css" } else { "dark.css" };
+    for theme_root in theme_dirs {
+        let overlay_dir = theme_root.join(theme_name).join("libadwaita");
+        let candidates = [(preferred, dark), (fallback, !dark)];
+        for (filename, used_dark) in candidates {
+            let path = overlay_dir.join(filename);
+            if path.is_file() {
+                return Some((path, used_dark));
+            }
+        }
+    }
+    None
+}
+
+fn bundled_theme(theme_name: &str, dark: bool) -> Option<(&'static str, bool)> {
+    let theme = BUNDLED_THEMES
+        .iter()
+        .find(|theme| theme.name == theme_name)?;
+    if dark {
+        Some((theme.dark, true))
+    } else if let Some(light) = theme.light {
+        Some((light, false))
+    } else {
+        Some((theme.dark, true))
+    }
+}
+
+fn auto_theme_status(theme_name: &str, dark: bool, source: &str) -> String {
+    let mode = if dark { "dark" } else { "light" };
+    format!("Automatic — {theme_name} ({mode}, {source})")
+}
+
+fn resolve_theme(settings: &Settings, theme_name: &str, dark: bool) -> ResolvedTheme {
+    if let Some(path) = settings.theme_path.as_deref() {
+        let path = PathBuf::from(path);
+        let css = path.is_file().then(|| ThemeCss::File(path.clone()));
+        return ResolvedTheme {
+            css,
+            status: path.display().to_string(),
+        };
+    }
+
+    if let Some((path, used_dark)) =
+        find_theme_directory_overlay_in(&theme_overlay_dirs(), theme_name, dark)
+    {
+        return ResolvedTheme {
+            css: Some(ThemeCss::File(path)),
+            status: auto_theme_status(theme_name, used_dark, "theme directory"),
+        };
+    }
+
+    if let Some((css, used_dark)) = bundled_theme(theme_name, dark) {
+        return ResolvedTheme {
+            css: Some(ThemeCss::Text(css)),
+            status: auto_theme_status(theme_name, used_dark, "built-in"),
+        };
+    }
+
+    ResolvedTheme {
+        css: None,
+        status: "Using the system theme".to_string(),
+    }
+}
+
+fn apply_theme_resolution(provider: &gtk::CssProvider, resolution: &ResolvedTheme) {
+    match &resolution.css {
+        Some(ThemeCss::File(path)) => provider.load_from_path(path),
+        Some(ThemeCss::Text(css)) => provider.load_from_string(css),
+        None => provider.load_from_string(""),
+    }
+}
+
+fn current_theme_resolution(
+    settings: &Settings,
+    interface_settings: &gio::Settings,
+    dark: bool,
+) -> ResolvedTheme {
+    resolve_theme(settings, &interface_settings.string("gtk-theme"), dark)
+}
+
+
 #[derive(Clone)]
 struct Place {
     label: String,
@@ -360,11 +518,14 @@ struct AppState {
     bookmarks: RefCell<BookmarkStore>,
     connections: RefCell<ConnectionStore>,
     settings: Rc<RefCell<Settings>>,
+    interface_settings: gio::Settings,
     settings_dialog: RefCell<Option<adw::PreferencesDialog>>,
     icon_zoom: Cell<usize>,
     list_zoom: Cell<usize>,
     undo_stack: RefCell<Vec<UndoEntry>>,
     theme_provider: gtk::CssProvider,
+    theme_status: RefCell<String>,
+    theme_row: RefCell<Option<adw::ActionRow>>,
     hidden_toggle: gtk::CheckButton,
     folders_toggle: gtk::CheckButton,
     icons_toggle: gtk::CheckButton,
@@ -439,6 +600,7 @@ fn main() -> glib::ExitCode {
 fn build_ui(application: &adw::Application) {
     let settings_state = shared_settings();
     let settings = settings_state.borrow().clone();
+    let interface_settings = gio::Settings::new("org.gnome.desktop.interface");
     let window = adw::ApplicationWindow::builder()
         .application(application)
         .title("Vela")
@@ -446,15 +608,13 @@ fn build_ui(application: &adw::Application) {
         .default_height(settings.window_height.unwrap_or(720))
         .build();
     let theme_provider = shared_theme_provider();
-    if let Some(path) = settings.theme_path.as_deref() {
-        if std::path::Path::new(path).is_file() {
-            theme_provider.load_from_path(path);
-        } else {
-            theme_provider.load_from_string("");
-        }
-    } else {
-        theme_provider.load_from_string("");
-    }
+    let theme_resolution = current_theme_resolution(
+        &settings,
+        &interface_settings,
+        adw::StyleManager::default().is_dark(),
+    );
+    apply_theme_resolution(&theme_provider, &theme_resolution);
+    let theme_status = theme_resolution.status;
     if let Some(display) = gtk::gdk::Display::default() {
         if !THEME_PROVIDER_ATTACHED.with(|attached| attached.replace(true)) {
             let layout_provider = gtk::CssProvider::new();
@@ -984,11 +1144,14 @@ fn build_ui(application: &adw::Application) {
         bookmarks: RefCell::new(bookmarks),
         connections: RefCell::new(connections),
         settings: settings_state,
+        interface_settings,
         settings_dialog: RefCell::new(None),
         icon_zoom: Cell::new(initial_icon_zoom),
         list_zoom: Cell::new(initial_list_zoom),
         undo_stack: RefCell::new(Vec::new()),
         theme_provider: theme_provider.clone(),
+        theme_status: RefCell::new(theme_status),
+        theme_row: RefCell::new(None),
         hidden_toggle: hidden_toggle.clone(),
         folders_toggle: folders_toggle.clone(),
         icons_toggle: icons_toggle.clone(),
@@ -1630,6 +1793,25 @@ fn build_ui(application: &adw::Application) {
         });
     }
 
+    let weak = Rc::downgrade(&state);
+    state
+        .interface_settings
+        .connect_changed(Some("gtk-theme"), move |_, _| {
+            if let Some(state) = weak.upgrade() {
+                if state.settings.borrow().theme_path.is_none() {
+                    state.apply_theme();
+                }
+            }
+        });
+    let weak = Rc::downgrade(&state);
+    adw::StyleManager::default().connect_dark_notify(move |_| {
+        if let Some(state) = weak.upgrade() {
+            if state.settings.borrow().theme_path.is_none() {
+                state.apply_theme();
+            }
+        }
+    });
+
     register_window_state(&state);
     window.present();
     state.navigate_to(gio::File::for_path(glib::home_dir()), true);
@@ -2127,22 +2309,25 @@ impl AppState {
     }
 
     fn apply_theme(&self) {
-        let path = self.settings.borrow().theme_path.clone();
-        if let Some(path) = path.filter(|path| std::path::Path::new(path).is_file()) {
-            self.theme_provider.load_from_path(path);
-        } else {
-            self.theme_provider.load_from_string("");
+        let resolution = current_theme_resolution(
+            &self.settings.borrow(),
+            &self.interface_settings,
+            adw::StyleManager::default().is_dark(),
+        );
+        apply_theme_resolution(&self.theme_provider, &resolution);
+        *self.theme_status.borrow_mut() = resolution.status.clone();
+        if let Some(row) = self.theme_row.borrow().as_ref() {
+            row.set_subtitle(&resolution.status);
         }
     }
 
-    fn reset_theme(self: &Rc<Self>, row: adw::ActionRow) {
+    fn reset_theme(self: &Rc<Self>) {
         self.settings.borrow_mut().theme_path = None;
         self.save_settings();
         self.apply_theme();
-        row.set_subtitle("Using the system theme");
     }
 
-    fn choose_theme_file(self: &Rc<Self>, row: adw::ActionRow) {
+    fn choose_theme_file(self: &Rc<Self>) {
         let dialog = gtk::FileDialog::new();
         dialog.set_title("Choose Theme CSS File");
         dialog.set_modal(true);
@@ -2185,7 +2370,6 @@ impl AppState {
                         state.settings.borrow_mut().theme_path = Some(path_string.clone());
                         state.save_settings();
                         state.apply_theme();
-                        row.set_subtitle(&path_string);
                     }
                 }
             }
@@ -2271,34 +2455,28 @@ impl AppState {
         appearance_group.set_title("Appearance");
         let theme_row = adw::ActionRow::new();
         theme_row.set_title("Theme file");
-        let theme_subtitle = self
-            .settings
-            .borrow()
-            .theme_path
-            .clone()
-            .unwrap_or_else(|| "Using the system theme".to_string());
+        let theme_subtitle = self.theme_status.borrow().clone();
         theme_row.set_subtitle(&theme_subtitle);
         let choose_theme = gtk::Button::with_label("Choose…");
         choose_theme.set_tooltip_text(Some("Choose a CSS theme file"));
         let reset_theme = gtk::Button::with_label("Use Default");
-        reset_theme.set_tooltip_text(Some("Stop using the custom theme file"));
+        reset_theme.set_tooltip_text(Some("Follow the system theme automatically"));
         theme_row.add_suffix(&choose_theme);
         theme_row.add_suffix(&reset_theme);
         let weak = Rc::downgrade(self);
-        let row = theme_row.clone();
         choose_theme.connect_clicked(move |_| {
             if let Some(state) = weak.upgrade() {
-                state.choose_theme_file(row.clone());
+                state.choose_theme_file();
             }
         });
         let weak = Rc::downgrade(self);
-        let row = theme_row.clone();
         reset_theme.connect_clicked(move |_| {
             if let Some(state) = weak.upgrade() {
-                state.reset_theme(row.clone());
+                state.reset_theme();
             }
         });
         appearance_group.add(&theme_row);
+        *self.theme_row.borrow_mut() = Some(theme_row);
 
         let search_group = adw::PreferencesGroup::new();
         search_group.set_title("Search");
@@ -2415,6 +2593,7 @@ impl AppState {
         preferences.connect_closed(move |_| {
             if let Some(state) = weak.upgrade() {
                 state.settings_dialog.replace(None);
+                state.theme_row.replace(None);
             }
         });
         self.settings_dialog.replace(Some(preferences.clone()));
@@ -8552,6 +8731,53 @@ mod tests {
             std::env::temp_dir().join(format!("vela-fileops-test-{}-{nonce}", std::process::id()));
         std::fs::create_dir_all(&path).unwrap();
         path
+    }
+
+    #[test]
+    fn bundled_sweet_overlays_cover_known_variants() {
+        for theme in [
+            "Sweet",
+            "Sweet-Ambar",
+            "Sweet-Ambar-Blue",
+            "Sweet-Ambar-Blue-Dark",
+            "Sweet-Dark",
+            "Sweet-mars",
+        ] {
+            assert!(bundled_theme(theme, true).is_some(), "{theme} dark");
+        }
+        assert!(bundled_theme("Sweet", false).is_some());
+        assert!(bundled_theme("Sweet-Dark", false).is_some());
+        assert!(bundled_theme("Not-A-Sweet-Theme", true).is_none());
+    }
+
+    #[test]
+    fn theme_directory_overlays_use_requested_mode_then_fallback() {
+        let root = temp_fixture();
+        let theme_root = root.join("themes");
+        let overlay_dir = theme_root.join("Sweet-Test").join("libadwaita");
+        std::fs::create_dir_all(&overlay_dir).unwrap();
+        let dark = overlay_dir.join("dark.css");
+        let light = overlay_dir.join("light.css");
+        std::fs::write(&dark, "/* dark */").unwrap();
+        std::fs::write(&light, "/* light */").unwrap();
+
+        let theme_dirs = vec![theme_root];
+        assert_eq!(
+            find_theme_directory_overlay_in(&theme_dirs, "Sweet-Test", true),
+            Some((dark.clone(), true))
+        );
+        assert_eq!(
+            find_theme_directory_overlay_in(&theme_dirs, "Sweet-Test", false),
+            Some((light, false))
+        );
+        std::fs::remove_file(overlay_dir.join("light.css")).unwrap();
+        assert_eq!(
+            find_theme_directory_overlay_in(&theme_dirs, "Sweet-Test", false),
+            Some((dark, true))
+        );
+        assert!(find_theme_directory_overlay_in(&theme_dirs, "../Sweet-Test", false).is_none());
+
+        std::fs::remove_dir_all(root).unwrap();
     }
 
     #[test]

@@ -1,0 +1,136 @@
+/*
+ * Sweet Sweet color overlay for libadwaita apps (dark).
+ *
+ * Put this file in an app-specific CSS theme setting (for example,
+ * Vela Settings -> Theme file). It overrides libadwaita colors only;
+ * widget shapes and spacing remain libadwaita.
+ */
+
+/* Sweet dark palette */
+@define-color theme_fg_color #C3C7D1;
+@define-color theme_text_color #C3C7D1;
+@define-color theme_bg_color #161925;
+@define-color theme_base_color #181b28;
+@define-color theme_selected_bg_color #00D3A7;
+@define-color theme_selected_fg_color #fefefe;
+@define-color theme_unfocused_fg_color #6d707b;
+@define-color theme_unfocused_text_color #C3C7D1;
+@define-color theme_unfocused_bg_color #161925;
+@define-color theme_unfocused_base_color #1a1d2b;
+@define-color theme_unfocused_selected_bg_color #00D3A7;
+@define-color theme_unfocused_selected_fg_color #fefefe;
+@define-color fg_color #C3C7D1;
+@define-color text_color #C3C7D1;
+@define-color bg_color #161925;
+@define-color base_color #181b28;
+@define-color selected_bg_color #00D3A7;
+@define-color selected_fg_color #fefefe;
+@define-color borders rgba(238, 238, 238, 0.1);
+@define-color unfocused_borders rgba(91, 93, 102, 0.19);
+@define-color insensitive_bg_color #171a26;
+@define-color insensitive_fg_color #6d707b;
+@define-color insensitive_base_color #181b28;
+@define-color window_bg_color #161925;
+@define-color window_fg_color #C3C7D1;
+@define-color view_bg_color #181b28;
+@define-color view_fg_color #C3C7D1;
+@define-color headerbar_bg_color #161925;
+@define-color headerbar_fg_color #C3C7D1;
+@define-color headerbar_border_color rgba(238, 238, 238, 0.1);
+@define-color headerbar_backdrop_color #161925;
+@define-color headerbar_shade_color rgba(0, 0, 0, 0.25);
+@define-color headerbar_darker_shade_color rgba(0, 0, 0, 0.45);
+@define-color sidebar_bg_color #181b28;
+@define-color sidebar_fg_color #C3C7D1;
+@define-color sidebar_backdrop_color #161925;
+@define-color sidebar_shade_color rgba(0, 0, 0, 0.15);
+@define-color sidebar_border_color rgba(238, 238, 238, 0.1);
+@define-color secondary_sidebar_bg_color #181b28;
+@define-color secondary_sidebar_fg_color #C3C7D1;
+@define-color secondary_sidebar_backdrop_color #161925;
+@define-color secondary_sidebar_shade_color rgba(0, 0, 0, 0.15);
+@define-color secondary_sidebar_border_color rgba(238, 238, 238, 0.1);
+@define-color card_bg_color #181b28;
+@define-color card_fg_color #C3C7D1;
+@define-color card_shade_color rgba(0, 0, 0, 0.25);
+@define-color dialog_bg_color #161925;
+@define-color dialog_fg_color #C3C7D1;
+@define-color popover_bg_color #181b28;
+@define-color popover_fg_color #C3C7D1;
+@define-color popover_shade_color rgba(0, 0, 0, 0.25);
+@define-color thumbnail_bg_color #181b28;
+@define-color thumbnail_fg_color #C3C7D1;
+@define-color secondary_bg_color #181b28;
+@define-color secondary_fg_color #C3C7D1;
+@define-color accent_bg_color #00D3A7;
+@define-color accent_fg_color #fefefe;
+@define-color accent_color #00D3A7;
+@define-color destructive_bg_color #e6133e;
+@define-color destructive_fg_color #fefefe;
+@define-color destructive_color #e6133e;
+@define-color success_bg_color #0096b1;
+@define-color success_fg_color #fefefe;
+@define-color success_color #0096b1;
+@define-color warning_bg_color #cc5500;
+@define-color warning_fg_color #fefefe;
+@define-color warning_color #cc5500;
+@define-color error_bg_color #e6133e;
+@define-color error_fg_color #fefefe;
+@define-color error_color #e6133e;
+@define-color shade_color rgba(0, 0, 0, 0.25);
+@define-color scrollbar_outline_color rgba(0, 0, 0, 0.6);
+
+:root {
+  --window-bg-color: #161925;
+  --window-fg-color: #C3C7D1;
+  --view-bg-color: #181b28;
+  --view-fg-color: #C3C7D1;
+  --headerbar-bg-color: #161925;
+  --headerbar-fg-color: #C3C7D1;
+  --headerbar-border-color: rgba(238, 238, 238, 0.1);
+  --headerbar-backdrop-color: #161925;
+  --headerbar-shade-color: rgba(0, 0, 0, 0.25);
+  --headerbar-darker-shade-color: rgba(0, 0, 0, 0.45);
+  --sidebar-bg-color: #181b28;
+  --sidebar-fg-color: #C3C7D1;
+  --sidebar-backdrop-color: #161925;
+  --sidebar-shade-color: rgba(0, 0, 0, 0.15);
+  --sidebar-border-color: rgba(238, 238, 238, 0.1);
+  --secondary-sidebar-bg-color: #181b28;
+  --secondary-sidebar-fg-color: #C3C7D1;
+  --secondary-sidebar-backdrop-color: #161925;
+  --secondary-sidebar-shade-color: rgba(0, 0, 0, 0.15);
+  --secondary-sidebar-border-color: rgba(238, 238, 238, 0.1);
+  --card-bg-color: #181b28;
+  --card-fg-color: #C3C7D1;
+  --card-shade-color: rgba(0, 0, 0, 0.25);
+  --dialog-bg-color: #161925;
+  --dialog-fg-color: #C3C7D1;
+  --popover-bg-color: #181b28;
+  --popover-fg-color: #C3C7D1;
+  --popover-shade-color: rgba(0, 0, 0, 0.25);
+  --accent-bg-color: #00D3A7;
+  --accent-fg-color: #fefefe;
+  --accent-color: #00D3A7;
+  --destructive-bg-color: #e6133e;
+  --destructive-fg-color: #fefefe;
+  --destructive-color: #e6133e;
+  --success-bg-color: #0096b1;
+  --success-fg-color: #fefefe;
+  --success-color: #0096b1;
+  --warning-bg-color: #cc5500;
+  --warning-fg-color: #fefefe;
+  --warning-color: #cc5500;
+  --error-bg-color: #e6133e;
+  --error-fg-color: #fefefe;
+  --error-color: #e6133e;
+  --shade-color: rgba(0, 0, 0, 0.25);
+  --border-color: rgba(238, 238, 238, 0.1);
+  --overview-bg-color: #161925;
+  --overview-fg-color: #C3C7D1;
+  --active-toggle-bg-color: rgba(255, 255, 255, 0.2);
+  --active-toggle-fg-color: #ffffff;
+  --secondary-bg-color: #181b28;
+  --secondary-fg-color: #C3C7D1;
+}
+
