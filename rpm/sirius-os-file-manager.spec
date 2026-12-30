@@ -101,6 +101,10 @@ appstreamcli refresh-cache --force 2>/dev/null || :
 %doc README.md docs
 
 %changelog
+* Wed Dec 30 2026 Jonathon P <jonathon@sirius-os> - 0.1.66-1
+- Remove the Ant and Space-light bundled overlays; keep the Sweet variants
+  and Space-dark.
+
 * Wed Dec 30 2026 Jonathon P <jonathon@sirius-os> - 0.1.65-1
 - Add bundled Space-light and Space-dark libadwaita color overlays to automatic
   theme matching.

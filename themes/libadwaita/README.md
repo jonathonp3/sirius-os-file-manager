@@ -1,13 +1,13 @@
-# Bundled Sweet, Ant, and Space libadwaita overlays
+# Bundled Sweet and Space libadwaita overlays
 
-These files let Vela color libadwaita widgets using the Sweet, Ant, and Space theme
+These files let Vela color libadwaita widgets using the Sweet and Space theme
 palettes without requiring a theme repository at runtime.
 
 Layout:
 
 ```text
-themes/libadwaita/<Sweet-variant>/light.css
-themes/libadwaita/<Sweet-variant>/dark.css
+themes/libadwaita/<theme-variant>/light.css
+themes/libadwaita/<theme-variant>/dark.css
 ```
 
 `Sweet-Dark`, `Sweet-Ambar-Blue-Dark`, and `Sweet-mars` are dark-only variants
@@ -22,8 +22,6 @@ bundled variant by placing a file at:
 ~/.local/share/themes/<gtk-theme>/libadwaita/dark.css
 ```
 
-The Sweet files are generated from the installed Sweet variants. The Ant files
-are generated from the EliverLara `Ant`, `Ant-Nebula`, and `Ant-Bloody` GTK4
-theme sources. The Space files are generated from the `Space-light` and
-`Space-dark` branches. They are kept here so Vela works without a separate
-theme repository.
+The Sweet files are generated from the installed Sweet variants. The Space-dark
+overlay is generated from the Space repository’s `dark` branch. They are kept
+here so Vela works without a separate theme repository.
