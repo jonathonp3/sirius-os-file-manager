@@ -209,6 +209,12 @@ Selecting a CSS file under **Theme file** overrides automatic matching. The
 **Use Default** button returns to automatic matching. Changes to GNOME’s theme
 or light/dark setting are picked up while Vela is open.
 
+Selecting a supported theme with the Quick Theme Switcher extension—or
+changing `gtk-theme` or `color-scheme` another way—triggers the same automatic
+matching. There is no Vela-specific switch to enable while **Theme file** is
+unset. See [App theme integration](https://github.com/jonathonp3/sirius-os-themes/blob/main/docs/app-theme-integration.md)
+for the switch flow, bundled variants, and resolution order.
+
 ## Technical direction
 
 - **UI:** GTK4 + libadwaita, `AdwToolbarView`, tabs, sidebar, `GtkColumnView` for
