@@ -21,6 +21,9 @@
   </categories>
   <url type="homepage">https://github.com/jonathonp3/sirius-os-file-manager</url>
   <releases>
+    <release version="0.1.67" date="2027-01-01">
+      <description><p>Restore the folder selection when navigating Back or Up, so the directory you came from is remembered.</p></description>
+    </release>
     <release version="0.1.66" date="2026-12-30">
       <description><p>Remove the Ant and Space-light bundled overlays; keep the Sweet variants and Space-dark.</p></description>
     </release>

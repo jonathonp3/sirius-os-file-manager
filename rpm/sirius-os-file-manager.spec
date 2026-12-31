@@ -101,6 +101,9 @@ appstreamcli refresh-cache --force 2>/dev/null || :
 %doc README.md docs
 
 %changelog
+* Fri Jan 01 2027 Jonathon P <jonathon@sirius-os> - 0.1.67-1
+- Restore the folder selection when navigating Back or Up.
+
 * Wed Dec 30 2026 Jonathon P <jonathon@sirius-os> - 0.1.66-1
 - Remove the Ant and Space-light bundled overlays; keep the Sweet variants
   and Space-dark.

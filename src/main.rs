@@ -2162,8 +2162,16 @@ impl AppState {
             return;
         }
         let target = self.history.borrow()[index - 1].clone();
+        let selection = self
+            .current_file
+            .borrow()
+            .as_ref()
+            .and_then(gio::File::path);
         self.history_index.set(index - 1);
         self.navigate_to(gio::File::for_uri(&target), false);
+        if let Some(path) = selection {
+            self.pending_selection.replace(Some(path));
+        }
     }
 
     fn go_forward(self: &Rc<Self>) {
@@ -2177,8 +2185,12 @@ impl AppState {
 
     fn go_up(self: &Rc<Self>) {
         if let Some(file) = self.current_file.borrow().clone() {
+            let selection = file.path();
             if let Some(parent) = file.parent() {
                 self.navigate_to(parent, true);
+                if let Some(path) = selection {
+                    self.pending_selection.replace(Some(path));
+                }
             }
         }
     }

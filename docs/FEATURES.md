@@ -11,6 +11,7 @@ foundation.
 - [ ] Simple default interface with location bar, sidebar, and uncluttered file view
 - [x] GNOME Files-style header with home-icon breadcrumbs, editable/URI location entry, an icon path toggle, and Ctrl+L
 - [x] Back, forward, up, and reload
+- [x] Back and Up restore the folder you came from as the selected row
 - [x] GNOME AdwTabBar tabs with new tab and close tab
 - [ ] Move tab
 - [ ] Open in new tab/window
