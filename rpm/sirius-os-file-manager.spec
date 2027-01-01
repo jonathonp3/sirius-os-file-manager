@@ -101,6 +101,11 @@ appstreamcli refresh-cache --force 2>/dev/null || :
 %doc README.md docs
 
 %changelog
+* Thu Jan 01 2027 Jonathon P <jonathon@sirius-os> - 0.1.68-1
+- Add drag-and-drop of files and folders onto folder rows in the list and icon
+  views.
+- Move internal drags by default, copy with Ctrl-drag, and copy external drops.
+
 * Fri Jan 01 2027 Jonathon P <jonathon@sirius-os> - 0.1.67-1
 - Restore the folder selection when navigating Back or Up.
 

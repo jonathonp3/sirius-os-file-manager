@@ -500,6 +500,7 @@ struct AppState {
     search_options: RefCell<Option<SearchOptions>>,
     labels: RefCell<Labels>,
     file_clipboard: RefCell<Option<FileClipboard>>,
+    file_drag_active: Cell<bool>,
     operation_queue: RefCell<VecDeque<OperationJob>>,
     operation_rx: RefCell<Option<Receiver<OperationEvent>>>,
     operation_cancel: RefCell<Option<Arc<AtomicBool>>>,
@@ -624,7 +625,7 @@ fn build_ui(application: &adw::Application) {
         if !THEME_PROVIDER_ATTACHED.with(|attached| attached.replace(true)) {
             let layout_provider = gtk::CssProvider::new();
             layout_provider.load_from_string(
-                "listview.vela-file-list > row { margin: 1px 6px; border-radius: 6px; }",
+                "listview.vela-file-list > row { margin: 1px 6px; border-radius: 6px; }\n.vela-file-row.drop-target { background-color: alpha(@accent_bg_color, 0.18); border-radius: 6px; }",
             );
             gtk::style_context_add_provider_for_display(
                 &display,
@@ -1126,6 +1127,7 @@ fn build_ui(application: &adw::Application) {
         search_options: RefCell::new(None),
         labels: RefCell::new(Labels::load()),
         file_clipboard: RefCell::new(None),
+        file_drag_active: Cell::new(false),
         operation_queue: RefCell::new(VecDeque::new()),
         operation_rx: RefCell::new(None),
         operation_cancel: RefCell::new(None),
@@ -6317,7 +6319,7 @@ fn file_list_content_provider(uris: &[String]) -> Option<gtk::gdk::ContentProvid
 
 fn attach_file_drag_source(row: &gtk::Box, list_item: &gtk::ListItem) {
     let drag_source = gtk::DragSource::new();
-    drag_source.set_actions(gtk::gdk::DragAction::COPY);
+    drag_source.set_actions(gtk::gdk::DragAction::COPY | gtk::gdk::DragAction::MOVE);
     let list_item_for_drag = list_item.clone();
     let row_for_drag = row.clone();
     drag_source.connect_prepare(move |_, _, _| {
@@ -6330,7 +6332,152 @@ fn attach_file_drag_source(row: &gtk::Box, list_item: &gtk::ListItem) {
         }
         file_drag_provider(&state.selected_uris())
     });
+    let row_for_begin = row.clone();
+    drag_source.connect_drag_begin(move |_, _| {
+        if let Some(state) = state_for_widget(&row_for_begin) {
+            state.file_drag_active.set(true);
+        }
+    });
+    let row_for_end = row.clone();
+    drag_source.connect_drag_end(move |_, _, _| {
+        if let Some(state) = state_for_widget(&row_for_end) {
+            state.file_drag_active.set(false);
+        }
+    });
     row.add_controller(drag_source);
+}
+
+fn file_drop_modifier_copy() -> bool {
+    gtk::gdk::Display::default()
+        .and_then(|display| display.default_seat())
+        .and_then(|seat| seat.keyboard())
+        .is_some_and(|keyboard| {
+            keyboard
+                .modifier_state()
+                .contains(gtk::gdk::ModifierType::CONTROL_MASK)
+        })
+}
+
+fn file_drop_action(state: &AppState) -> gtk::gdk::DragAction {
+    file_drop_action_for(state.file_drag_active.get(), file_drop_modifier_copy())
+}
+
+fn file_drop_action_for(internal_drag: bool, copy_modifier: bool) -> gtk::gdk::DragAction {
+    if copy_modifier || !internal_drag {
+        gtk::gdk::DragAction::COPY
+    } else {
+        gtk::gdk::DragAction::MOVE
+    }
+}
+
+fn list_item_entry(list_item: &gtk::ListItem) -> Option<FileEntry> {
+    let item = list_item.item()?;
+    let object = item.downcast::<BoxedAnyObject>().ok()?;
+    Some(object.borrow::<FileEntry>().clone())
+}
+
+fn file_list_drop_items(value: &glib::Value) -> Option<Vec<String>> {
+    let files = value.get::<gtk::gdk::FileList>().ok()?.files();
+    let items: Vec<String> = files
+        .iter()
+        .filter_map(|file| local_file_uri(&file.uri()))
+        .collect();
+    (!items.is_empty()).then_some(items)
+}
+
+fn text_drop_items(value: &glib::Value) -> Option<Vec<String>> {
+    let text = value.get::<String>().ok()?;
+    if let Some(clipboard) = parse_uri_list_payload(&text) {
+        return Some(clipboard.items);
+    }
+    let items: Vec<String> = text
+        .lines()
+        .filter_map(|line| {
+            let line = line.trim();
+            if line.is_empty() {
+                return None;
+            }
+            let file = file_from_text(line)?;
+            file.path()
+                .filter(|path| path.exists())
+                .map(|_| file.uri().to_string())
+        })
+        .collect();
+    (!items.is_empty()).then_some(items)
+}
+
+fn attach_file_drop_target<F>(
+    row: &gtk::Box,
+    list_item: &gtk::ListItem,
+    target: gtk::DropTarget,
+    require_uri_list: bool,
+    parse: F,
+) where
+    F: Fn(&glib::Value) -> Option<Vec<String>> + 'static,
+{
+    target.set_preload(true);
+    let list_item_for_accept = list_item.clone();
+    target.connect_accept(move |_, drop| {
+        if require_uri_list && !drop.formats().contain_mime_type("text/uri-list") {
+            return false;
+        }
+        list_item_entry(&list_item_for_accept).is_some_and(|entry| entry.is_dir)
+    });
+
+    let row_for_enter = row.clone();
+    target.connect_enter(move |_, _, _| {
+        let Some(state) = state_for_widget(&row_for_enter) else {
+            return gtk::gdk::DragAction::COPY;
+        };
+        row_for_enter.add_css_class("drop-target");
+        file_drop_action(&state)
+    });
+    let row_for_motion = row.clone();
+    target.connect_motion(move |_, _, _| {
+        state_for_widget(&row_for_motion)
+            .map(|state| file_drop_action(&state))
+            .unwrap_or(gtk::gdk::DragAction::COPY)
+    });
+    let row_for_leave = row.clone();
+    target.connect_leave(move |_| {
+        row_for_leave.remove_css_class("drop-target");
+    });
+
+    let row_for_drop = row.clone();
+    let list_item_for_drop = list_item.clone();
+    target.connect_drop(move |_, value, _, _| {
+        row_for_drop.remove_css_class("drop-target");
+        let Some(entry) = list_item_entry(&list_item_for_drop) else {
+            return false;
+        };
+        if !entry.is_dir {
+            return false;
+        }
+        let Some(items) = parse(value) else {
+            return false;
+        };
+        let Some(state) = state_for_widget(&row_for_drop) else {
+            return false;
+        };
+        let cut = file_drop_action(&state) == gtk::gdk::DragAction::MOVE;
+        state.begin_operation(items, entry.file, cut, false);
+        true
+    });
+    row.add_controller(target);
+}
+
+fn attach_folder_drop_target(row: &gtk::Box, list_item: &gtk::ListItem) {
+    let file_target = gtk::DropTarget::new(
+        gtk::gdk::FileList::static_type(),
+        gtk::gdk::DragAction::COPY | gtk::gdk::DragAction::MOVE,
+    );
+    attach_file_drop_target(row, list_item, file_target, false, file_list_drop_items);
+
+    let text_target = gtk::DropTarget::new(
+        glib::Type::STRING,
+        gtk::gdk::DragAction::COPY | gtk::gdk::DragAction::MOVE,
+    );
+    attach_file_drop_target(row, list_item, text_target, true, text_drop_items);
 }
 
 fn file_list_factory() -> gtk::SignalListItemFactory {
@@ -6368,6 +6515,7 @@ fn file_list_factory() -> gtk::SignalListItemFactory {
         list_item.set_activatable(true);
         attach_file_context_menu(&row, list_item);
         attach_file_drag_source(&row, list_item);
+        attach_folder_drop_target(&row, list_item);
     });
     factory.connect_bind(|_, list_item| {
         let Some(list_item) = list_item.downcast_ref::<gtk::ListItem>() else {
@@ -6425,6 +6573,7 @@ fn icon_grid_factory() -> gtk::SignalListItemFactory {
         list_item.set_activatable(true);
         attach_file_context_menu(&row, list_item);
         attach_file_drag_source(&row, list_item);
+        attach_folder_drop_target(&row, list_item);
     });
     factory.connect_bind(|_, list_item| {
         let Some(list_item) = list_item.downcast_ref::<gtk::ListItem>() else {
@@ -9359,5 +9508,43 @@ mod tests {
             None
         );
         std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn drop_payloads_extract_local_files() {
+        let root = temp_fixture();
+        let file = root.join("drop me.txt");
+        std::fs::write(&file, b"drop test").unwrap();
+        let uri = gio::File::for_path(&file).uri().to_string();
+
+        let uri_value = glib::Value::from(format!("{uri}\r\n"));
+        assert_eq!(text_drop_items(&uri_value), Some(vec![uri.clone()]));
+
+        let path_value = glib::Value::from(file.to_string_lossy().to_string());
+        assert_eq!(text_drop_items(&path_value), Some(vec![uri.clone()]));
+
+        let file_list = gtk::gdk::FileList::from_array(&[gio::File::for_path(&file)]);
+        let file_list_value = glib::Value::from(file_list);
+        assert_eq!(file_list_drop_items(&file_list_value), Some(vec![uri]));
+
+        let text_value = glib::Value::from("just some text".to_string());
+        assert_eq!(text_drop_items(&text_value), None);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn drop_actions_move_internal_files_and_copy_otherwise() {
+        assert_eq!(
+            file_drop_action_for(true, false),
+            gtk::gdk::DragAction::MOVE
+        );
+        assert_eq!(
+            file_drop_action_for(true, true),
+            gtk::gdk::DragAction::COPY
+        );
+        assert_eq!(
+            file_drop_action_for(false, false),
+            gtk::gdk::DragAction::COPY
+        );
     }
 }

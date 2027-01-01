@@ -12,7 +12,7 @@ naming pattern used by Pictor, Sagitta, and the other Sirius applications.
 - Binary: `vela`
 - Repository: `sirius-os-file-manager`
 
-**Download:** [Vela 0.1.67 AppImage](https://github.com/jonathonp3/sirius-os-file-manager/releases/download/latest/Vela-0.1.67.AppImage) · [Latest release](https://github.com/jonathonp3/sirius-os-file-manager/releases/tag/latest) · [COPR RPM](https://copr.fedorainfracloud.org/coprs/jonathonp3/sirius-os/)
+**Download:** [Vela 0.1.68 AppImage](https://github.com/jonathonp3/sirius-os-file-manager/releases/download/latest/Vela-0.1.68.AppImage) · [Latest release](https://github.com/jonathonp3/sirius-os-file-manager/releases/tag/latest) · [COPR RPM](https://copr.fedorainfracloud.org/coprs/jonathonp3/sirius-os/)
 
 ## Status
 
@@ -67,6 +67,7 @@ Early development. The initial 0.1 foundation currently provides:
 - Local file actions: New Folder, Rename, Copy, Cut, Paste, Trash, permanent delete, Copy Path
 - Copy/Cut publish file references, GNOME/portal file lists, and plain paths for terminals, text editors, and browser/Electron chats; Copy Path puts a path on the clipboard as text
 - Drag files and folders out of Vela into terminals and apps such as DeepSeek Harness, including plain-path data for terminal/text-editor targets
+- Drag files and folders onto a folder row in list or icon view to move them; hold Ctrl to copy, and drops from other applications copy into the target folder
 - Multi-selection with keyboard shortcuts for common file actions
 - Queued copy/move operations in a Nautilus-style progress window with cancellation, completion confirmation, Open Destination, and skip/replace/keep-both conflict handling
 - Context-menu Compress dialog with archive name, TAR (tar.xz) by default, ZIP, or encrypted ZIP, password confirmation, and a background status dialog
@@ -85,8 +86,8 @@ Early development. The initial 0.1 foundation currently provides:
 - Optional Vela-managed SQLite FTS5 index for whole-word content searches
 - Text/Markdown/HTML plus PDF, ODT, DOCX, XLSX, and legacy DOC extraction
 
-Drag and drop, device mounts, remote rename/new-folder/delete, and connection management
-are still planned.
+Sidebar drop destinations, drag and drop between tabs or split panes, device mounts,
+remote rename/new-folder/delete, and connection management are still planned.
 
 ## Product goals
 
