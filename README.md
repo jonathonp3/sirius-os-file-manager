@@ -12,7 +12,7 @@ naming pattern used by Pictor, Sagitta, and the other Sirius applications.
 - Binary: `vela`
 - Repository: `sirius-os-file-manager`
 
-**Download:** [Vela 0.1.70 AppImage](https://github.com/jonathonp3/sirius-os-file-manager/releases/download/latest/Vela-0.1.70.AppImage) · [Latest release](https://github.com/jonathonp3/sirius-os-file-manager/releases/tag/latest) · [COPR RPM](https://copr.fedorainfracloud.org/coprs/jonathonp3/sirius-os/)
+**Download:** [Vela 0.1.71 AppImage](https://github.com/jonathonp3/sirius-os-file-manager/releases/download/latest/Vela-0.1.71.AppImage) · [Latest release](https://github.com/jonathonp3/sirius-os-file-manager/releases/tag/latest) · [COPR RPM](https://copr.fedorainfracloud.org/coprs/jonathonp3/sirius-os/)
 
 ## Status
 
@@ -86,9 +86,32 @@ Early development. The initial 0.1 foundation currently provides:
 - Explicit opt-in remote content search for the current remote location (text, PDF, and office files)
 - Optional Vela-managed SQLite FTS5 index for whole-word content searches
 - Text/Markdown/HTML plus PDF, ODT, DOCX, XLSX, and legacy DOC extraction
+- Live agent support through an MCP stdio server and a local control socket; agents can inspect the real view, tabs, selection, and bookmarks, navigate or reveal locations, and run read-only searches
 
 Sidebar drop destinations, drag and drop between tabs or split panes, device mounts,
 remote rename/new-folder/delete, and connection management are still planned.
+
+## Agent support
+
+Vela can expose its live file-manager state to agents through a local Unix
+socket and a stdio MCP server:
+
+```bash
+vela --mcp
+```
+
+The MCP process lists tools even when Vela is closed; tool calls need a running
+Vela window. Agents can inspect the current view, tabs, selection, and
+bookmarks, navigate or reveal locations using Vela's normal paths, and run
+read-only file-name/content searches. This first release adds no file, label,
+or index mutation operations. External MCP hosts see the server as `vela`.
+
+Vela remains single-instance with multiple windows. Tools default to the active
+window; `list_windows` and the optional `window` argument can target another
+window. `SIRIUS_AGENT_SOCKET` overrides the fixed runtime socket for isolated
+instances. See [docs/AGENT.md](docs/AGENT.md) for the tool list, search
+semantics, read-only index use, multi-window selection, and direct control
+protocol.
 
 ## Product goals
 

@@ -101,6 +101,13 @@ appstreamcli refresh-cache --force 2>/dev/null || :
 %doc README.md docs
 
 %changelog
+* Fri Jan 02 2027 Jonathon P <jonathon@sirius-os> - 0.1.71-1
+- Add live agent support with a local control socket and MCP stdio server.
+- Expose current view, selection, tabs, bookmarks, navigation, reveal, and
+  read-only filename/content search across Vela’s open windows.
+- Open the search index read-only and keep agent searches out of the visible
+  search view; preserve all existing file operations.
+
 * Thu Jan 01 2027 Jonathon P <jonathon@sirius-os> - 0.1.70-1
 - Watch the visible folder and refresh automatically after external file
   changes, preserving selection and scroll and pausing during editing.

@@ -21,6 +21,9 @@
   </categories>
   <url type="homepage">https://github.com/jonathonp3/sirius-os-file-manager</url>
   <releases>
+    <release version="0.1.71" date="2027-01-02">
+      <description><p>Add live agent support through a local control socket and an MCP stdio server. Agents can inspect the current view, selection, tabs, and bookmarks, navigate and reveal files, and run read-only filename or content searches across Vela’s open windows without changing the visible search view or index.</p></description>
+    </release>
     <release version="0.1.70" date="2027-01-01">
       <description><p>Watch the visible folder with GFileMonitor and refresh after external changes, debounced with selection and scroll preserved. Pause automatic refreshes during file operations and name-editing dialogs.</p></description>
     </release>

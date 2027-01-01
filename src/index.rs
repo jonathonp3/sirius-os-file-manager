@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::UNIX_EPOCH;
 
-use rusqlite::{Connection, OptionalExtension, params};
+use rusqlite::{Connection, OpenFlags, OptionalExtension, params};
 use walkdir::WalkDir;
 
 use crate::search::{extract_text, kind_for_path};
@@ -24,11 +24,17 @@ pub struct IndexedDocument {
 }
 
 impl SearchIndex {
+    fn cache_path() -> PathBuf {
+        glib::user_cache_dir()
+            .join("vela")
+            .join("search-index.sqlite")
+    }
+
     pub fn open() -> Result<Self, String> {
         let directory = glib::user_cache_dir().join("vela");
         fs::create_dir_all(&directory)
             .map_err(|error| format!("Could not create cache directory: {error}"))?;
-        let connection = Connection::open(directory.join("search-index.sqlite"))
+        let connection = Connection::open(Self::cache_path())
             .map_err(|error| format!("Could not open search index: {error}"))?;
         connection
             .execute_batch(
@@ -48,6 +54,46 @@ impl SearchIndex {
                  );",
             )
             .map_err(|error| format!("Could not initialize search index: {error}"))?;
+        Ok(Self { connection })
+    }
+
+    /// Open an existing index without creating or updating anything. Agent
+    /// searches use this path so a tool call cannot rebuild or mutate Vela's
+    /// search cache.
+    pub fn open_read_only() -> Result<Self, String> {
+        let path = Self::cache_path();
+        if !path.is_file() {
+            return Err("Vela's search index has not been built yet".to_string());
+        }
+        let connection = Connection::open_with_flags(
+            &path,
+            OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+        )
+        .map_err(|error| format!("Could not open search index read-only: {error}"))?;
+        let has_content: Option<i64> = connection
+            .query_row(
+                "SELECT 1 FROM sqlite_master
+                 WHERE type = 'table' AND name = 'indexed_content'",
+                [],
+                |row| row.get(0),
+            )
+            .optional()
+            .map_err(|error| format!("Could not inspect search index: {error}"))?;
+        if has_content.is_none() {
+            return Err("Vela's search index is not initialized".to_string());
+        }
+        let has_files: Option<i64> = connection
+            .query_row(
+                "SELECT 1 FROM sqlite_master
+                 WHERE type = 'table' AND name = 'indexed_files'",
+                [],
+                |row| row.get(0),
+            )
+            .optional()
+            .map_err(|error| format!("Could not inspect search index: {error}"))?;
+        if has_files.is_none() {
+            return Err("Vela's search index is not initialized".to_string());
+        }
         Ok(Self { connection })
     }
 

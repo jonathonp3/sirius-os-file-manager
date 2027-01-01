@@ -4,14 +4,14 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::Sender;
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::sync::mpsc::{self, Receiver, Sender};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use gtk4::gio;
 use gtk4::gio::prelude::*;
 use regex::{Regex, RegexBuilder};
 
-use crate::index::SearchIndex;
+use crate::index::{IndexedDocument, SearchIndex};
 use walkdir::WalkDir;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -93,6 +93,32 @@ pub enum SearchEvent {
     },
 }
 
+pub struct SearchReport {
+    pub hits: Vec<SearchHit>,
+    pub scanned: usize,
+    pub warnings: Vec<String>,
+    pub index_used: bool,
+    pub truncated: bool,
+    pub timed_out: bool,
+}
+
+fn index_mode(options: &SearchOptions) -> bool {
+    options.use_index
+        && options.whole_word
+        && !options.case_sensitive
+        && !options.regex
+        && !options.filenames_only
+        && !options.include_hidden
+}
+
+fn build_regex(query: &str, options: &SearchOptions) -> Result<Regex, String> {
+    let pattern = build_pattern(query, options);
+    RegexBuilder::new(&pattern)
+        .case_insensitive(!options.case_sensitive)
+        .build()
+        .map_err(|error| format!("Invalid search expression: {error}"))
+}
+
 pub fn spawn_search(
     root: PathBuf,
     query: String,
@@ -100,17 +126,8 @@ pub fn spawn_search(
     cancel: Arc<AtomicBool>,
     sender: Sender<SearchEvent>,
 ) -> Result<(), String> {
-    let pattern = build_pattern(&query, &options);
-    let regex = RegexBuilder::new(&pattern)
-        .case_insensitive(!options.case_sensitive)
-        .build()
-        .map_err(|error| format!("Invalid search expression: {error}"))?;
-    let index_mode = options.use_index
-        && options.whole_word
-        && !options.case_sensitive
-        && !options.regex
-        && !options.filenames_only
-        && !options.include_hidden;
+    let regex = build_regex(&query, &options)?;
+    let index_mode = index_mode(&options);
     let index_query = query.clone();
     std::thread::spawn(move || {
         if index_mode
@@ -160,7 +177,14 @@ fn run_search(
         .into_iter()
         .filter_entry(|entry| options.include_hidden || !is_hidden(entry.path()));
 
-    for entry in entries.filter_map(Result::ok) {
+    for entry in entries {
+        let entry = match entry {
+            Ok(entry) => entry,
+            Err(error) => {
+                warnings.insert(format!("Search skipped an unreadable path: {error}"));
+                continue;
+            }
+        };
         if cancel.load(Ordering::Relaxed) {
             let _ = sender.send(SearchEvent::Finished {
                 scanned,
@@ -312,58 +336,113 @@ fn run_indexed_search(
             return Ok(());
         }
         scanned += 1;
-        if !document.path.starts_with(root) {
-            continue;
-        }
-        if let Some(required) = options.required_label.as_deref() {
-            let labelled = options
-                .file_labels
-                .get(&document.path)
-                .is_some_and(|labels| {
-                    labels
-                        .iter()
-                        .any(|label| label.eq_ignore_ascii_case(required))
-                });
-            if !labelled {
-                continue;
-            }
-        }
-        if !matches_type_filter(&document.path, options.file_type) {
-            continue;
-        }
-        if document.size > options.max_file_size {
-            continue;
-        }
-        if let Some(limit) = options.modified_within_secs {
-            if now.saturating_sub(document.modified) > limit {
-                continue;
-            }
-        }
-        if let Some((excerpt, excerpt_markup, line, page)) = find_match(&document.content, regex) {
+        if let Some(hit) = indexed_hit(document, root, regex, options, now) {
             hits += 1;
-            let labels = options
-                .file_labels
-                .get(&document.path)
-                .cloned()
-                .unwrap_or_default();
-            let _ = sender.send(SearchEvent::Hit(SearchHit {
-                path: document.path,
-                name: document.name,
-                parent: document.parent,
-                kind: document.kind,
-                excerpt,
-                excerpt_markup,
-                line: Some(line),
-                page: Some(page),
-                labels,
-                uri: None,
-            }));
+            let _ = sender.send(SearchEvent::Hit(hit));
         }
     }
     let _ = sender.send(SearchEvent::Finished {
         scanned,
         hits,
         cancelled: false,
+        warnings: Vec::new(),
+    });
+    Ok(())
+}
+
+fn indexed_hit(
+    document: IndexedDocument,
+    root: &Path,
+    regex: &Regex,
+    options: &SearchOptions,
+    now: u64,
+) -> Option<SearchHit> {
+    if !document.path.starts_with(root) {
+        return None;
+    }
+    if let Some(required) = options.required_label.as_deref() {
+        let labelled = options
+            .file_labels
+            .get(&document.path)
+            .is_some_and(|labels| {
+                labels
+                    .iter()
+                    .any(|label| label.eq_ignore_ascii_case(required))
+            });
+        if !labelled {
+            return None;
+        }
+    }
+    if !matches_type_filter(&document.path, options.file_type) {
+        return None;
+    }
+    if document.size > options.max_file_size {
+        return None;
+    }
+    if let Some(limit) = options.modified_within_secs
+        && now.saturating_sub(document.modified) > limit
+    {
+        return None;
+    }
+    let (excerpt, excerpt_markup, line, page) = find_match(&document.content, regex)?;
+    let labels = options
+        .file_labels
+        .get(&document.path)
+        .cloned()
+        .unwrap_or_default();
+    Some(SearchHit {
+        path: document.path,
+        name: document.name,
+        parent: document.parent,
+        kind: document.kind,
+        excerpt,
+        excerpt_markup,
+        line: Some(line),
+        page: Some(page),
+        labels,
+        uri: None,
+    })
+}
+
+/// Query the existing index without updating it or creating it. This is the
+/// index path used by agent searches; it never writes to the FTS database.
+fn run_indexed_search_read_only(
+    root: &Path,
+    regex: &Regex,
+    query: &str,
+    options: &SearchOptions,
+    cancel: Arc<AtomicBool>,
+    limit: usize,
+    sender: &Sender<SearchEvent>,
+) -> Result<(), String> {
+    let index = SearchIndex::open_read_only()?;
+    let documents = index.search(query)?;
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|duration| duration.as_secs())
+        .unwrap_or(0);
+    let mut scanned = 0usize;
+    let mut hits = 0usize;
+    let mut truncated = false;
+    for document in documents {
+        if cancel.load(Ordering::Relaxed) {
+            truncated = true;
+            break;
+        }
+        scanned += 1;
+        if let Some(hit) = indexed_hit(document, root, regex, options, now) {
+            hits += 1;
+            let _ = sender.send(SearchEvent::Hit(hit));
+            if hits >= limit {
+                truncated = true;
+                break;
+            }
+        }
+    }
+    let _ = sender.send(SearchEvent::Finished {
+        scanned,
+        hits,
+        cancelled: truncated,
         warnings: Vec::new(),
     });
     Ok(())
@@ -393,11 +472,7 @@ pub fn spawn_remote_search(
     cancel: Arc<AtomicBool>,
     sender: Sender<SearchEvent>,
 ) -> Result<(), String> {
-    let pattern = build_pattern(&query, &options);
-    let regex = RegexBuilder::new(&pattern)
-        .case_insensitive(!options.case_sensitive)
-        .build()
-        .map_err(|error| format!("Invalid search expression: {error}"))?;
+    let regex = build_regex(&query, &options)?;
     std::thread::spawn(move || run_remote_search(&root_uri, &regex, &options, cancel, sender));
     Ok(())
 }
@@ -413,6 +488,7 @@ fn run_remote_search(
     let mut directories = vec![root];
     let mut scanned = 0usize;
     let mut hits = 0usize;
+    let mut warnings = HashSet::new();
     let now = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|duration| duration.as_secs() as i64)
@@ -425,16 +501,23 @@ fn run_remote_search(
                 scanned,
                 hits,
                 cancelled: true,
-                warnings: Vec::new(),
+                warnings: warnings.into_iter().collect(),
             });
             return;
         }
-        let Ok(enumerator) = directory.enumerate_children(
+        let enumerator = match directory.enumerate_children(
             attributes,
             gio::FileQueryInfoFlags::NONE,
             gio::Cancellable::NONE,
-        ) else {
-            continue;
+        ) {
+            Ok(enumerator) => enumerator,
+            Err(error) => {
+                warnings.insert(format!(
+                    "Could not read search location {}: {error}",
+                    directory.uri()
+                ));
+                continue;
+            }
         };
         for info in enumerator {
             if cancel.load(Ordering::Relaxed) {
@@ -442,12 +525,19 @@ fn run_remote_search(
                     scanned,
                     hits,
                     cancelled: true,
-                    warnings: Vec::new(),
+                    warnings: warnings.into_iter().collect(),
                 });
                 return;
             }
-            let Ok(info) = info else {
-                continue;
+            let info = match info {
+                Ok(info) => info,
+                Err(error) => {
+                    warnings.insert(format!(
+                        "Could not read an entry in {}: {error}",
+                        directory.uri()
+                    ));
+                    continue;
+                }
             };
             if !options.include_hidden && info.is_hidden() {
                 continue;
@@ -531,8 +621,203 @@ fn run_remote_search(
         scanned,
         hits,
         cancelled: false,
-        warnings: Vec::new(),
+        warnings: warnings.into_iter().collect(),
     });
+}
+
+/// Run a bounded read-only search for an agent and collect a report.
+///
+/// Exactly one of `root` (a local directory) or `remote_uri` must be set.
+/// When `options.use_index` is requested and the index supports the options,
+/// the existing index is queried read-only. Otherwise the normal filesystem
+/// or remote search runs with indexing disabled, so this function never
+/// updates the index or label data.
+pub fn collect_search(
+    root: Option<PathBuf>,
+    remote_uri: Option<String>,
+    query: &str,
+    mut options: SearchOptions,
+    limit: usize,
+    time_limit: Duration,
+) -> Result<SearchReport, String> {
+    let query = query.trim();
+    if query.is_empty() {
+        return Err("`query` must not be empty".to_string());
+    }
+    if limit == 0 {
+        return Err("`limit` must be at least 1".to_string());
+    }
+    match (&root, &remote_uri) {
+        (None, None) => return Err("A search root is required".to_string()),
+        (Some(_), Some(_)) => {
+            return Err("Provide either a local root or a remote URI, not both".to_string());
+        }
+        _ => {}
+    }
+    let regex = build_regex(query, &options)?;
+    if let Some(root) = root.as_deref() {
+        let metadata = fs::metadata(root)
+            .map_err(|error| format!("Could not read search root {}: {error}", root.display()))?;
+        if !metadata.is_dir() {
+            return Err(format!("Search root {} is not a directory", root.display()));
+        }
+        fs::read_dir(root)
+            .map_err(|error| format!("Could not read search root {}: {error}", root.display()))?;
+    }
+
+    let mut warnings = Vec::new();
+    let remote = remote_uri.is_some();
+    let index_requested = options.use_index;
+    let index_eligible = root.is_some() && index_mode(&options);
+    if index_requested && !index_eligible {
+        if remote {
+            warnings.push(
+                "Vela's search index covers local folders only; searched the remote location \
+                 instead."
+                    .to_string(),
+            );
+        } else {
+            warnings.push(
+                "Vela's index only supports whole-word, case-insensitive, non-regex, non-hidden \
+                 content searches; searched the filesystem instead."
+                    .to_string(),
+            );
+        }
+    }
+    if index_eligible {
+        let root = root
+            .as_deref()
+            .expect("index eligibility requires a local root");
+        let cancel = Arc::new(AtomicBool::new(false));
+        let (sender, receiver) = mpsc::channel();
+        match run_indexed_search_read_only(
+            root,
+            &regex,
+            query,
+            &options,
+            cancel.clone(),
+            limit,
+            &sender,
+        ) {
+            Ok(()) => {
+                drop(sender);
+                return collect_search_events(receiver, limit, time_limit, cancel, warnings, true);
+            }
+            Err(error) => {
+                warnings.push(format!(
+                    "Vela's search index was unavailable ({error}); searched the filesystem instead."
+                ));
+            }
+        }
+    }
+
+    options.use_index = false;
+    let (sender, receiver) = mpsc::channel();
+    let cancel = Arc::new(AtomicBool::new(false));
+    if let Some(uri) = remote_uri {
+        spawn_remote_search(uri, query.to_string(), options, cancel.clone(), sender)?;
+    } else {
+        let root = root.expect("root checked above");
+        spawn_search(root, query.to_string(), options, cancel.clone(), sender)?;
+    }
+    let report = collect_search_events(receiver, limit, time_limit, cancel, warnings, false)?;
+    if remote
+        && report.scanned == 0
+        && report.hits.is_empty()
+        && report
+            .warnings
+            .iter()
+            .any(|warning| warning.starts_with("Could not read search location"))
+    {
+        return Err(report.warnings.join("; "));
+    }
+    Ok(report)
+}
+
+fn collect_search_events(
+    receiver: Receiver<SearchEvent>,
+    limit: usize,
+    time_limit: Duration,
+    cancel: Arc<AtomicBool>,
+    mut warnings: Vec<String>,
+    index_used: bool,
+) -> Result<SearchReport, String> {
+    let started = Instant::now();
+    let hard_deadline = started + time_limit + Duration::from_secs(5);
+    let mut hits = Vec::new();
+    let mut scanned = 0usize;
+    let mut truncated = false;
+    let mut timed_out = false;
+    let mut deadline_cancelled = false;
+    let mut limit_cancelled = false;
+    loop {
+        if !deadline_cancelled && !limit_cancelled && started.elapsed() >= time_limit {
+            deadline_cancelled = true;
+            cancel.store(true, Ordering::Relaxed);
+        }
+        if Instant::now() >= hard_deadline {
+            timed_out = true;
+            truncated = true;
+            warnings.push(format!(
+                "Search did not stop within {} seconds; returned partial results.",
+                time_limit.as_secs()
+            ));
+            break;
+        }
+        match receiver.recv_timeout(Duration::from_millis(50)) {
+            Ok(SearchEvent::Hit(hit)) => {
+                if hits.len() < limit {
+                    hits.push(hit);
+                } else {
+                    truncated = true;
+                }
+                if hits.len() >= limit && !limit_cancelled {
+                    limit_cancelled = true;
+                    cancel.store(true, Ordering::Relaxed);
+                }
+            }
+            Ok(SearchEvent::Progress {
+                scanned: current, ..
+            }) => {
+                scanned = scanned.max(current);
+            }
+            Ok(SearchEvent::Finished {
+                scanned: current,
+                hits: total,
+                cancelled,
+                warnings: finished_warnings,
+            }) => {
+                scanned = scanned.max(current);
+                warnings.extend(finished_warnings);
+                if total > hits.len() {
+                    truncated = true;
+                }
+                if cancelled && (limit_cancelled || deadline_cancelled) {
+                    truncated = true;
+                }
+                if cancelled && deadline_cancelled {
+                    timed_out = true;
+                    warnings.push(format!(
+                        "Search stopped after {} seconds; results may be incomplete.",
+                        time_limit.as_secs()
+                    ));
+                }
+                break;
+            }
+            Err(mpsc::RecvTimeoutError::Timeout) => continue,
+            Err(mpsc::RecvTimeoutError::Disconnected) => {
+                return Err("The search worker stopped without returning a result".to_string());
+            }
+        }
+    }
+    Ok(SearchReport {
+        hits,
+        scanned,
+        warnings,
+        index_used,
+        truncated,
+        timed_out,
+    })
 }
 
 fn read_remote_text(file: &gio::File, name: &str) -> Option<String> {

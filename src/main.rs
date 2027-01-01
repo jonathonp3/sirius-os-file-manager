@@ -57,6 +57,7 @@ const THUMBNAIL_CACHE_LIMIT: usize = 512;
 mod search;
 use search::{FileTypeFilter, SearchEvent, SearchHit, SearchOptions};
 
+mod agent;
 mod labels;
 use labels::{Labels, parse_label_text};
 mod bookmarks;
@@ -576,6 +577,10 @@ fn active_window_state() -> Option<Rc<AppState>> {
     })
 }
 
+fn window_states() -> Vec<Rc<AppState>> {
+    WINDOW_STATES.with(|states| states.borrow().clone())
+}
+
 fn remove_window_state<W: IsA<gtk::Window>>(window: &W) -> usize {
     let window = window.upcast_ref::<gtk::Window>();
     WINDOW_STATES.with(|states| {
@@ -586,6 +591,9 @@ fn remove_window_state<W: IsA<gtk::Window>>(window: &W) -> usize {
 }
 
 fn main() -> glib::ExitCode {
+    if std::env::args().skip(1).any(|argument| argument == "--mcp") {
+        return agent::run_mcp();
+    }
     if std::env::args().any(|argument| argument == "--version") {
         println!("vela {}", env!("CARGO_PKG_VERSION"));
         return glib::ExitCode::SUCCESS;
@@ -595,6 +603,12 @@ fn main() -> glib::ExitCode {
         .application_id(APP_ID)
         .flags(gio::ApplicationFlags::HANDLES_OPEN)
         .build();
+    application.connect_startup(|_| {
+        if let Err(error) = agent::start() {
+            eprintln!("vela: agent socket unavailable: {error}");
+        }
+    });
+    application.connect_shutdown(|_| agent::shutdown());
     application.connect_activate(build_ui);
     application.connect_open(|application, files, _| {
         if active_window_state().is_none() {
