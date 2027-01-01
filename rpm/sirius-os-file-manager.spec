@@ -101,6 +101,10 @@ appstreamcli refresh-cache --force 2>/dev/null || :
 %doc README.md docs
 
 %changelog
+* Thu Jan 01 2027 Jonathon P <jonathon@sirius-os> - 0.1.70-1
+- Watch the visible folder and refresh automatically after external file
+  changes, preserving selection and scroll and pausing during editing.
+
 * Thu Jan 01 2027 Jonathon P <jonathon@sirius-os> - 0.1.69-1
 - Ask for confirmation before moving or copying files and folders dropped
   onto a folder row.

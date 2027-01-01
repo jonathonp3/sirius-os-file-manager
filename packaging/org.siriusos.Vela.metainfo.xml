@@ -9,7 +9,7 @@
     <name>Sirius</name>
   </developer>
   <description>
-    <p>Vela is the native file manager for Sirius. It is a Rust GTK4 and libadwaita application with async GVfs browsing, tabs, list and icon views, recursive content search, labels, queued file operations, and network-location support through GIO.</p>
+    <p>Vela is the native file manager for Sirius. It is a Rust GTK4 and libadwaita application with async GVfs browsing, live folder monitoring, tabs, list and icon views, recursive content search, labels, queued file operations, and network-location support through GIO.</p>
   </description>
   <launchable type="desktop-id">org.siriusos.Vela.desktop</launchable>
   <provides>
@@ -21,6 +21,9 @@
   </categories>
   <url type="homepage">https://github.com/jonathonp3/sirius-os-file-manager</url>
   <releases>
+    <release version="0.1.70" date="2027-01-01">
+      <description><p>Watch the visible folder with GFileMonitor and refresh after external changes, debounced with selection and scroll preserved. Pause automatic refreshes during file operations and name-editing dialogs.</p></description>
+    </release>
     <release version="0.1.69" date="2027-01-01">
       <description><p>Ask for confirmation before moving or copying files and folders dropped onto a folder row.</p></description>
     </release>

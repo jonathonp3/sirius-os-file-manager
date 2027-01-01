@@ -77,7 +77,7 @@ foundation.
 - [x] Cross-filesystem move handling
 - [ ] Explicit symlink and permission policy
 - [ ] Retry and clear error messages
-- [ ] File monitoring and safe refresh during external changes
+- [x] File monitoring and safe refresh during external changes (visible folder, debounced, preserves selection and scroll, pauses during editing)
 - [x] Async directory enumeration for large folders
 
 ### Search

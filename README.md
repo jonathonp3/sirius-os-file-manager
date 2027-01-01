@@ -12,7 +12,7 @@ naming pattern used by Pictor, Sagitta, and the other Sirius applications.
 - Binary: `vela`
 - Repository: `sirius-os-file-manager`
 
-**Download:** [Vela 0.1.69 AppImage](https://github.com/jonathonp3/sirius-os-file-manager/releases/download/latest/Vela-0.1.69.AppImage) · [Latest release](https://github.com/jonathonp3/sirius-os-file-manager/releases/tag/latest) · [COPR RPM](https://copr.fedorainfracloud.org/coprs/jonathonp3/sirius-os/)
+**Download:** [Vela 0.1.70 AppImage](https://github.com/jonathonp3/sirius-os-file-manager/releases/download/latest/Vela-0.1.70.AppImage) · [Latest release](https://github.com/jonathonp3/sirius-os-file-manager/releases/tag/latest) · [COPR RPM](https://copr.fedorainfracloud.org/coprs/jonathonp3/sirius-os/)
 
 ## Status
 
@@ -20,6 +20,7 @@ Early development. The initial 0.1 foundation currently provides:
 
 - Native GTK4/libadwaita window with sidebar and a GNOME Files-style header: home-icon breadcrumbs, editable path, icon-only path toggle, narrow search entry, search-options popover, and search toggle
 - Async GIO/GVfs directory loading with back, forward, up, and reload
+- The visible folder is watched with GFileMonitor; external creates, renames, and deletes refresh automatically after a debounce while preserving selection and scroll. Refreshes pause while Vela’s own operations or name-editing dialogs are active, and unsupported locations fall back to manual reload
 - Back and Up restore the folder you came from as the selected row
 - GNOME AdwTabBar tabs with per-tab navigate history, New Tab (Ctrl+T), and Close Tab (Ctrl+W)
 - Detailed list and icon views sharing the same file model and multi-selection

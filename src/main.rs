@@ -265,7 +265,6 @@ fn current_theme_resolution(
     resolve_theme(settings, &interface_settings.string("gtk-theme"), dark)
 }
 
-
 #[derive(Clone)]
 struct Place {
     label: String,
@@ -466,7 +465,12 @@ struct AppState {
     file_selection: gtk::MultiSelection,
     file_list_view: gtk::ListView,
     file_view_stack: gtk::Stack,
+    list_scroll: gtk::ScrolledWindow,
+    grid_scroll: gtk::ScrolledWindow,
     current_file: RefCell<Option<gio::File>>,
+    directory_monitor: RefCell<Option<gio::FileMonitor>>,
+    monitor_debounce: RefCell<Option<glib::SourceId>>,
+    monitor_suppressed: Cell<u32>,
     pending_selection: RefCell<Option<PathBuf>>,
     pending_extra_selection: RefCell<Vec<PathBuf>>,
     history: RefCell<Vec<String>>,
@@ -697,11 +701,7 @@ fn build_ui(application: &adw::Application) {
     header.pack_end(&options_button);
 
     let sort_by_section = gio::Menu::new();
-    for (label, value) in [
-        ("Name", "name"),
-        ("Size", "size"),
-        ("Modified", "modified"),
-    ] {
+    for (label, value) in [("Name", "name"), ("Size", "size"), ("Modified", "modified")] {
         let item = gio::MenuItem::new(Some(label), None);
         let target = value.to_variant();
         item.set_action_and_target_value(Some("win.sort-by"), Some(&target));
@@ -1093,7 +1093,12 @@ fn build_ui(application: &adw::Application) {
         file_selection: selection.clone(),
         file_list_view: list_view.clone(),
         file_view_stack: file_view_stack.clone(),
+        list_scroll: list_scroll.clone(),
+        grid_scroll: grid_scroll.clone(),
         current_file: RefCell::new(None),
+        directory_monitor: RefCell::new(None),
+        monitor_debounce: RefCell::new(None),
+        monitor_suppressed: Cell::new(0),
         pending_selection: RefCell::new(None),
         pending_extra_selection: RefCell::new(Vec::new()),
         history: RefCell::new(Vec::new()),
@@ -2147,6 +2152,7 @@ impl AppState {
             }
         }
         self.current_file.replace(Some(file.clone()));
+        self.start_directory_monitor(&file);
         self.update_location(&file);
         self.location_toggle.set_active(false);
         self.load_directory(file);
@@ -2154,7 +2160,7 @@ impl AppState {
 
     fn reload_current(self: &Rc<Self>) {
         if let Some(file) = self.current_file.borrow().clone() {
-            self.load_directory(file);
+            self.load_directory_preserving_view(file);
         }
     }
 
@@ -3098,10 +3104,124 @@ impl AppState {
         self.refresh_tab_bar();
     }
 
+    fn suppress_automatic_refresh(&self) {
+        self.monitor_suppressed
+            .set(self.monitor_suppressed.get().saturating_add(1));
+    }
+
+    fn release_automatic_refresh(&self) {
+        self.monitor_suppressed
+            .set(self.monitor_suppressed.get().saturating_sub(1));
+    }
+
+    fn current_view_scroll(&self) -> f64 {
+        if self
+            .file_view_stack
+            .visible_child_name()
+            .is_some_and(|name| name.as_str() == "grid")
+        {
+            self.grid_scroll.vadjustment().value()
+        } else {
+            self.list_scroll.vadjustment().value()
+        }
+    }
+
+    fn restore_current_view_scroll(&self, value: f64) {
+        let adjustment = if self
+            .file_view_stack
+            .visible_child_name()
+            .is_some_and(|name| name.as_str() == "grid")
+        {
+            self.grid_scroll.vadjustment()
+        } else {
+            self.list_scroll.vadjustment()
+        };
+        adjustment.set_value(value);
+    }
+
+    fn start_directory_monitor(self: &Rc<Self>, file: &gio::File) {
+        if let Some(source) = self.monitor_debounce.borrow_mut().take() {
+            source.remove();
+        }
+        let monitor = file
+            .monitor_directory(
+                gio::FileMonitorFlags::WATCH_MOVES,
+                None::<&gio::Cancellable>,
+            )
+            .or_else(|_| {
+                file.monitor_directory(gio::FileMonitorFlags::NONE, None::<&gio::Cancellable>)
+            });
+        let Ok(monitor) = monitor else {
+            self.directory_monitor.replace(None);
+            return;
+        };
+        let weak = Rc::downgrade(self);
+        monitor.connect_changed(move |_, _, _, _| {
+            if let Some(state) = weak.upgrade() {
+                state.schedule_monitor_refresh();
+            }
+        });
+        self.directory_monitor.replace(Some(monitor));
+    }
+
+    fn schedule_monitor_refresh(self: &Rc<Self>) {
+        if let Some(source) = self.monitor_debounce.borrow_mut().take() {
+            source.remove();
+        }
+        let expected = self
+            .current_file
+            .borrow()
+            .as_ref()
+            .map(|file| file.uri().to_string());
+        if expected.is_none() {
+            return;
+        }
+        let weak = Rc::downgrade(self);
+        let source = glib::timeout_add_local(std::time::Duration::from_millis(400), move || {
+            let Some(state) = weak.upgrade() else {
+                return ControlFlow::Break;
+            };
+            *state.monitor_debounce.borrow_mut() = None;
+            let current = state
+                .current_file
+                .borrow()
+                .as_ref()
+                .map(|file| file.uri().to_string());
+            if current != expected {
+                return ControlFlow::Break;
+            }
+            if state.operation_active.get()
+                || state.file_drag_active.get()
+                || state.monitor_suppressed.get() > 0
+            {
+                state.schedule_monitor_refresh();
+                return ControlFlow::Break;
+            }
+            if let Some(file) = state.current_file.borrow().clone() {
+                state.load_directory_preserving_view(file);
+            }
+            ControlFlow::Break
+        });
+        *self.monitor_debounce.borrow_mut() = Some(source);
+    }
+
     fn load_directory(self: &Rc<Self>, file: gio::File) {
+        self.load_directory_inner(file, false);
+    }
+
+    fn load_directory_preserving_view(self: &Rc<Self>, file: gio::File) {
+        self.load_directory_inner(file, true);
+    }
+
+    fn load_directory_inner(self: &Rc<Self>, file: gio::File, preserve_view: bool) {
+        if let Some(source) = self.monitor_debounce.borrow_mut().take() {
+            source.remove();
+        }
         let generation = self.generation.get().wrapping_add(1);
         self.generation.set(generation);
-        self.status.set_text("Loading…");
+        if !preserve_view {
+            self.status.set_text("Loading…");
+        }
         let weak = Rc::downgrade(self);
         glib::spawn_future_local(async move {
             let result = async {
@@ -3134,6 +3254,14 @@ impl AppState {
             }
             match result {
                 Ok(infos) => {
+                    let preserved_selection = if preserve_view {
+                        state.selected_uris()
+                    } else {
+                        Vec::new()
+                    };
+                    let preserved_scroll = preserve_view.then(|| state.current_view_scroll());
+                    let had_pending = state.pending_selection.borrow().is_some()
+                        || !state.pending_extra_selection.borrow().is_empty();
                     let mut entries: Vec<FileEntry> = infos
                         .into_iter()
                         .filter(|info| state.show_hidden.get() || !info.is_hidden())
@@ -3208,6 +3336,26 @@ impl AppState {
                                 state.file_selection.select_item(index, false);
                                 break;
                             }
+                        }
+                    }
+                    if preserve_view && !had_pending {
+                        for uri in preserved_selection {
+                            for index in 0..state.store.n_items() {
+                                let Some(object) = state.store.item(index) else {
+                                    continue;
+                                };
+                                let Some(object) = object.downcast::<BoxedAnyObject>().ok() else {
+                                    continue;
+                                };
+                                if object.borrow::<FileEntry>().file.uri().as_str() == uri.as_str()
+                                {
+                                    state.file_selection.select_item(index, false);
+                                    break;
+                                }
+                            }
+                        }
+                        if let Some(scroll) = preserved_scroll {
+                            state.restore_current_view_scroll(scroll);
                         }
                     }
                 }
@@ -3471,6 +3619,7 @@ impl AppState {
                 selected.len()
             )
         };
+        self.suppress_automatic_refresh();
         let dialog = adw::MessageDialog::new(Some(&self.window), Some("Labels"), Some(&body));
         let label_entry = gtk::Entry::new();
         label_entry.set_placeholder_text(Some("work, urgent"));
@@ -3483,6 +3632,9 @@ impl AppState {
         dialog.set_close_response("cancel");
         let weak = Rc::downgrade(self);
         dialog.connect_response(None, move |dialog: &adw::MessageDialog, response| {
+            if let Some(state) = weak.upgrade() {
+                state.release_automatic_refresh();
+            }
             if response == "save" {
                 let labels = parse_label_text(&label_entry.text());
                 if let Some(state) = weak.upgrade() {
@@ -3512,6 +3664,7 @@ impl AppState {
                 .set_text("New Folder is available for local folders only");
             return;
         };
+        self.suppress_automatic_refresh();
         let dialog =
             adw::MessageDialog::new(Some(&self.window), Some("New Folder"), Some("Folder name"));
         let name_entry = gtk::Entry::new();
@@ -3524,6 +3677,9 @@ impl AppState {
         dialog.set_close_response("cancel");
         let weak = Rc::downgrade(self);
         dialog.connect_response(None, move |dialog: &adw::MessageDialog, response| {
+            if let Some(state) = weak.upgrade() {
+                state.release_automatic_refresh();
+            }
             if response == "create" {
                 if let Some(state) = weak.upgrade() {
                     let name = name_entry.text().trim().to_string();
@@ -3570,6 +3726,7 @@ impl AppState {
             .file_name()
             .map(|name| name.to_string_lossy().to_string())
             .unwrap_or_default();
+        self.suppress_automatic_refresh();
         let dialog = adw::MessageDialog::new(Some(&self.window), Some("Rename"), Some("New name"));
         let name_entry = gtk::Entry::new();
         name_entry.set_text(&current_name);
@@ -3581,6 +3738,9 @@ impl AppState {
         dialog.set_close_response("cancel");
         let weak = Rc::downgrade(self);
         dialog.connect_response(None, move |dialog: &adw::MessageDialog, response| {
+            if let Some(state) = weak.upgrade() {
+                state.release_automatic_refresh();
+            }
             if response == "rename" {
                 if let Some(state) = weak.upgrade() {
                     let name = name_entry.text().trim().to_string();
@@ -3686,8 +3846,8 @@ impl AppState {
         let uri_list = file_uri_list_payload(items);
         let plain_paths = plain_paths_payload(items);
         let gnome_files = gnome_copied_files_payload(items, cut);
-        let file_provider = file_list_content_provider(items)
-            .ok_or_else(|| "no files to copy".to_string())?;
+        let file_provider =
+            file_list_content_provider(items).ok_or_else(|| "no files to copy".to_string())?;
         let providers = [
             // Publish a real file list, not just path text. Browser/Electron
             // chats use this (and the portal formats GDK derives from it) to
@@ -3958,10 +4118,9 @@ impl AppState {
             return;
         }
         match launch_pictor_with_files(&media) {
-            Ok(()) => self.status.set_text(&format!(
-                "Opened {} media file(s) in Pictor",
-                media.len()
-            )),
+            Ok(()) => self
+                .status
+                .set_text(&format!("Opened {} media file(s) in Pictor", media.len())),
             Err(error) => self.status.set_text(&error),
         }
     }
@@ -4281,6 +4440,7 @@ impl AppState {
                 .set_text("New documents are available for local folders only");
             return;
         };
+        self.suppress_automatic_refresh();
         let templates = template_files();
         let dialog = adw::MessageDialog::new(
             Some(&self.window),
@@ -4364,6 +4524,9 @@ impl AppState {
         let weak = Rc::downgrade(self);
         dialog.connect_response(None, move |dialog: &adw::MessageDialog, response| {
             if response != "create" {
+                if let Some(state) = weak.upgrade() {
+                    state.release_automatic_refresh();
+                }
                 dialog.close();
                 return;
             }
@@ -4420,6 +4583,7 @@ impl AppState {
                     .map(|name| name.to_string_lossy().to_string())
                     .unwrap_or_else(|| "document".to_string())
             ));
+            state.release_automatic_refresh();
             dialog.close();
         });
         dialog.present();
@@ -4524,11 +4688,7 @@ impl AppState {
                 .is_some_and(|path| archive_kind_for_path(&path).is_some());
         let pictor_action = pictor_desktop_path().is_some()
             && selected_entries.iter().any(|entry| {
-                entry.is_dir
-                    || entry
-                        .file
-                        .path()
-                        .is_some_and(|path| is_media_path(&path))
+                entry.is_dir || entry.file.path().is_some_and(|path| is_media_path(&path))
             });
         if pictor_action {
             menu.append(&context_menu_button(
@@ -4676,17 +4836,14 @@ impl AppState {
         dialog.set_close_response("cancel");
         dialog.set_default_response(Some("cancel"));
         let weak = Rc::downgrade(self);
-        dialog.connect_response(
-            None,
-            move |dialog: &adw::MessageDialog, selected: &str| {
-                if selected == response {
-                    if let Some(state) = weak.upgrade() {
-                        state.begin_operation(items.clone(), destination.clone(), cut, false);
-                    }
+        dialog.connect_response(None, move |dialog: &adw::MessageDialog, selected: &str| {
+            if selected == response {
+                if let Some(state) = weak.upgrade() {
+                    state.begin_operation(items.clone(), destination.clone(), cut, false);
                 }
-                dialog.close();
-            },
-        );
+            }
+            dialog.close();
+        });
         dialog.present();
     }
 
@@ -4745,14 +4902,12 @@ impl AppState {
                     dialog_for_timer.set_response_enabled("close", true);
                     if output.status.success() {
                         dialog_for_timer.set_heading(Some("Extraction Complete"));
-                        dialog_for_timer
-                            .set_body(&format!("Extracted {archive_name_for_timer}"));
+                        dialog_for_timer.set_body(&format!("Extracted {archive_name_for_timer}"));
                         if let Some(state) = weak.upgrade() {
                             state
                                 .status
                                 .set_text(&format!("Extracted {archive_name_for_timer}"));
-                            if let Some(selected) =
-                                extraction_selection(&archive_for_timer, &roots)
+                            if let Some(selected) = extraction_selection(&archive_for_timer, &roots)
                             {
                                 state.pending_selection.replace(Some(selected));
                             }
@@ -4772,8 +4927,7 @@ impl AppState {
                     spinner_for_timer.stop();
                     dialog_for_timer.set_response_enabled("close", true);
                     dialog_for_timer.set_heading(Some("Extraction Failed"));
-                    dialog_for_timer
-                        .set_body(&format!("Could not start extraction: {error}"));
+                    dialog_for_timer.set_body(&format!("Could not start extraction: {error}"));
                     ControlFlow::Break
                 }
                 Err(mpsc::TryRecvError::Empty) => ControlFlow::Continue,
@@ -5389,14 +5543,12 @@ impl AppState {
         let (sender, receiver) = mpsc::channel();
         *self.operation_rx.borrow_mut() = Some(receiver);
         let (cut, destination) = match &job {
-            OperationJob::Local(request) => (
-                request.cut,
-                gio::File::for_path(&request.destination),
-            ),
-            OperationJob::Remote(request) => (
-                request.cut,
-                gio::File::for_uri(&request.destination),
-            ),
+            OperationJob::Local(request) => {
+                (request.cut, gio::File::for_path(&request.destination))
+            }
+            OperationJob::Remote(request) => {
+                (request.cut, gio::File::for_uri(&request.destination))
+            }
         };
         self.operation_cut.set(cut);
         self.operation_destination.replace(Some(destination));
@@ -5934,20 +6086,12 @@ fn extraction_command(archive: &Path, kind: ArchiveKind) -> std::process::Comman
     match kind {
         ArchiveKind::Tar => {
             let mut command = std::process::Command::new("tar");
-            command
-                .arg("-xf")
-                .arg(archive)
-                .arg("-C")
-                .arg(destination);
+            command.arg("-xf").arg(archive).arg("-C").arg(destination);
             command
         }
         ArchiveKind::Zip => {
             let mut command = std::process::Command::new("unzip");
-            command
-                .arg("-o")
-                .arg(archive)
-                .arg("-d")
-                .arg(destination);
+            command.arg("-o").arg(archive).arg("-d").arg(destination);
             command
         }
     }
@@ -6773,17 +6917,11 @@ fn file_entry(file: gio::File, info: gio::FileInfo) -> FileEntry {
     } else {
         content_type
             .as_deref()
-            .map(|content_type| {
-                gio::content_type_get_description(content_type).to_string()
-            })
+            .map(|content_type| gio::content_type_get_description(content_type).to_string())
             .unwrap_or_else(|| "File".to_string())
     };
     let mut detail = kind;
-    let size_bytes = if is_dir {
-        0
-    } else {
-        info.size().max(0) as u64
-    };
+    let size_bytes = if is_dir { 0 } else { info.size().max(0) as u64 };
     let size = if is_dir {
         String::new()
     } else {
@@ -7006,11 +7144,7 @@ fn add_sort_actions(
     });
     window.add_action(&sort_by);
 
-    let sort_reverse = gio::SimpleAction::new_stateful(
-        "sort-reverse",
-        None,
-        &false.to_variant(),
-    );
+    let sort_reverse = gio::SimpleAction::new_stateful("sort-reverse", None, &false.to_variant());
     let weak = Rc::downgrade(state);
     let sort_button = sort_button.clone();
     sort_reverse.connect_activate(move |action, _| {
@@ -7030,12 +7164,7 @@ fn add_sort_actions(
     window.add_action(&sort_reverse);
 }
 
-fn sort_entries(
-    entries: &mut [FileEntry],
-    folders_first: bool,
-    column: SortColumn,
-    reverse: bool,
-) {
+fn sort_entries(entries: &mut [FileEntry], folders_first: bool, column: SortColumn, reverse: bool) {
     entries.sort_by(|left, right| {
         let folder_order = if folders_first {
             if left.is_dir != right.is_dir {
@@ -7226,9 +7355,7 @@ fn collect_media_files(paths: &[PathBuf]) -> Vec<PathBuf> {
 
 fn pictor_desktop_path() -> Option<PathBuf> {
     for desktop_id in ["org.siriusos.Pictor.desktop", "pictor.desktop"] {
-        let user = glib::user_data_dir()
-            .join("applications")
-            .join(desktop_id);
+        let user = glib::user_data_dir().join("applications").join(desktop_id);
         if user.is_file() {
             return Some(user);
         }
@@ -7269,9 +7396,7 @@ fn vela_desktop_id() -> Option<String> {
 }
 
 fn vela_service_exec(desktop_id: &str) -> Option<String> {
-    let path = glib::user_data_dir()
-        .join("applications")
-        .join(desktop_id);
+    let path = glib::user_data_dir().join("applications").join(desktop_id);
     let path = if path.exists() {
         path
     } else {
@@ -7317,12 +7442,11 @@ fn ensure_file_manager_activation_file() -> Result<(), String> {
         std::fs::create_dir_all(parent)
             .map_err(|error| format!("Could not create D-Bus service directory: {error}"))?;
     }
-    let contents = format!(
-        "[D-BUS Service]\nName={FILE_MANAGER1_NAME}\nExec={exec}\n"
-    );
+    let contents = format!("[D-BUS Service]\nName={FILE_MANAGER1_NAME}\nExec={exec}\n");
     if std::fs::read_to_string(&path).ok().as_deref() != Some(contents.as_str()) {
-        std::fs::write(&path, contents)
-            .map_err(|error| format!("Could not write the file-manager activation file: {error}"))?;
+        std::fs::write(&path, contents).map_err(|error| {
+            format!("Could not write the file-manager activation file: {error}")
+        })?;
     }
     let _ = std::process::Command::new("gdbus")
         .args([
@@ -7353,8 +7477,7 @@ fn start_file_manager_service() {
         return;
     }
     FILE_MANAGER_SERVICE_STARTED.with(|started| started.set(true));
-    let Ok(connection) = gio::bus_get_sync(gio::BusType::Session, None::<&gio::Cancellable>)
-    else {
+    let Ok(connection) = gio::bus_get_sync(gio::BusType::Session, None::<&gio::Cancellable>) else {
         return;
     };
     let Ok(node) = gio::DBusNodeInfo::for_xml(FILE_MANAGER1_XML) else {
@@ -7366,7 +7489,13 @@ fn start_file_manager_service() {
     let registered = connection
         .register_object(FILE_MANAGER1_PATH, &interface)
         .method_call(
-            move |_connection, _sender, _object_path, _interface_name, method, parameters, invocation| {
+            move |_connection,
+                  _sender,
+                  _object_path,
+                  _interface_name,
+                  method,
+                  parameters,
+                  invocation| {
                 let Some(files) = file_manager1_uris(&parameters) else {
                     invocation.return_dbus_error(
                         "org.freedesktop.FileManager1.InvalidArguments",
@@ -9002,13 +9131,7 @@ mod tests {
         std::fs::write(root.join("notes.txt"), b"text").unwrap();
         std::fs::write(nested.join("two.flac"), b"audio").unwrap();
         let files = collect_media_files(&[root.clone()]);
-        assert_eq!(
-            files,
-            vec![
-                nested.join("two.flac"),
-                root.join("one.mp3"),
-            ]
-        );
+        assert_eq!(files, vec![nested.join("two.flac"), root.join("one.mp3"),]);
         std::fs::remove_dir_all(root).unwrap();
     }
 
@@ -9024,10 +9147,7 @@ mod tests {
             vec!["Home", "Music", "Albums"]
         );
         assert_eq!(crumbs[1].1, Path::new("/var/home/jonathon/Music"));
-        assert_eq!(
-            crumbs[2].1,
-            Path::new("/var/home/jonathon/Music/Albums")
-        );
+        assert_eq!(crumbs[2].1, Path::new("/var/home/jonathon/Music/Albums"));
 
         let crumbs = breadcrumb_targets(Path::new("/etc/nginx"), home);
         assert_eq!(
@@ -9064,19 +9184,28 @@ mod tests {
         ];
         sort_entries(&mut entries, false, SortColumn::Modified, true);
         assert_eq!(
-            entries.iter().map(|entry| entry.name.as_str()).collect::<Vec<_>>(),
+            entries
+                .iter()
+                .map(|entry| entry.name.as_str())
+                .collect::<Vec<_>>(),
             vec!["beta.bin", "alpha.txt", "Folder"]
         );
 
         sort_entries(&mut entries, true, SortColumn::Modified, true);
         assert_eq!(
-            entries.iter().map(|entry| entry.name.as_str()).collect::<Vec<_>>(),
+            entries
+                .iter()
+                .map(|entry| entry.name.as_str())
+                .collect::<Vec<_>>(),
             vec!["Folder", "beta.bin", "alpha.txt"]
         );
 
         sort_entries(&mut entries, false, SortColumn::Size, false);
         assert_eq!(
-            entries.iter().map(|entry| entry.name.as_str()).collect::<Vec<_>>(),
+            entries
+                .iter()
+                .map(|entry| entry.name.as_str())
+                .collect::<Vec<_>>(),
             vec!["Folder", "alpha.txt", "beta.bin"]
         );
 
@@ -9091,7 +9220,10 @@ mod tests {
         }
         sort_entries(&mut grouped, true, SortColumn::Name, false);
         assert_eq!(
-            grouped.iter().map(|entry| entry.name.as_str()).collect::<Vec<_>>(),
+            grouped
+                .iter()
+                .map(|entry| entry.name.as_str())
+                .collect::<Vec<_>>(),
             vec!["Music", ".config", "notes.txt", ".bashrc"]
         );
     }
@@ -9528,7 +9660,11 @@ mod tests {
             parse_archive_top_level_names(
                 "./Boston/index.theme\n./Boston/icons/a.svg\nREADME.txt\n/absolute/file\n"
             ),
-            vec!["Boston".to_string(), "README.txt".to_string(), "absolute".to_string()]
+            vec![
+                "Boston".to_string(),
+                "README.txt".to_string(),
+                "absolute".to_string()
+            ]
         );
     }
 
@@ -9538,18 +9674,12 @@ mod tests {
         std::fs::create_dir_all(root.join("Boston")).unwrap();
         let archive = root.join("Boston.tar.xz");
         assert_eq!(
-            extraction_selection(
-                &archive,
-                &["Boston".to_string(), "readme.txt".to_string()]
-            ),
+            extraction_selection(&archive, &["Boston".to_string(), "readme.txt".to_string()]),
             Some(root.join("Boston"))
         );
         std::fs::create_dir_all(root.join("Other")).unwrap();
         assert_eq!(
-            extraction_selection(
-                &archive,
-                &["Boston".to_string(), "Other".to_string()]
-            ),
+            extraction_selection(&archive, &["Boston".to_string(), "Other".to_string()]),
             None
         );
         std::fs::remove_dir_all(root).unwrap();
@@ -9583,10 +9713,7 @@ mod tests {
             file_drop_action_for(true, false),
             gtk::gdk::DragAction::MOVE
         );
-        assert_eq!(
-            file_drop_action_for(true, true),
-            gtk::gdk::DragAction::COPY
-        );
+        assert_eq!(file_drop_action_for(true, true), gtk::gdk::DragAction::COPY);
         assert_eq!(
             file_drop_action_for(false, false),
             gtk::gdk::DragAction::COPY
