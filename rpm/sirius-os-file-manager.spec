@@ -101,6 +101,10 @@ appstreamcli refresh-cache --force 2>/dev/null || :
 %doc README.md docs
 
 %changelog
+* Thu Jan 01 2027 Jonathon P <jonathon@sirius-os> - 0.1.69-1
+- Ask for confirmation before moving or copying files and folders dropped
+  onto a folder row.
+
 * Thu Jan 01 2027 Jonathon P <jonathon@sirius-os> - 0.1.68-1
 - Add drag-and-drop of files and folders onto folder rows in the list and icon
   views.

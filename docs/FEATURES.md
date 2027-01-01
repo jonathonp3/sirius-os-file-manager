@@ -61,7 +61,7 @@ foundation.
 - [x] Ctrl+Z undo for local copy, move, trash/restore, rename, new folder, new document, and compression
 - [x] Compression dialog with archive name, TAR/ZIP/encrypted ZIP methods, and password confirmation
 - [x] Right-click Extract Here for TAR (including `.tar.xz`) and ZIP archives; select and scroll to the extracted top-level folder
-- [x] Drag files and folders onto folder rows to move them (Ctrl-drag copies; external drops copy)
+- [x] Drag files and folders onto folder rows to move them (Ctrl-drag copies; external drops copy; confirmation before the operation)
 - [ ] Drag and drop onto sidebar locations, other tabs, and split panes
 - [x] Copy Path
 - [ ] Open Terminal Here

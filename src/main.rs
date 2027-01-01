@@ -4645,6 +4645,51 @@ impl AppState {
         });
     }
 
+    fn confirm_file_drop(
+        self: &Rc<Self>,
+        items: Vec<String>,
+        destination: gio::File,
+        destination_name: String,
+        cut: bool,
+    ) {
+        let count = items.len();
+        let item_label = if count == 1 { "item" } else { "items" };
+        let action = if cut { "Move" } else { "Copy" };
+        let destination_name = if destination_name.is_empty() {
+            "folder".to_string()
+        } else {
+            destination_name
+        };
+        let heading = format!("{action} {count} {item_label} into “{destination_name}”?");
+        let body = if cut {
+            "The selected items will be moved into this folder. This can be undone with Ctrl+Z."
+        } else {
+            "The selected items will be copied into this folder. This can be undone with Ctrl+Z."
+        };
+        let dialog = adw::MessageDialog::new(Some(&self.window), Some(&heading), Some(body));
+        dialog.set_modal(true);
+        let response: &'static str = if cut { "move" } else { "copy" };
+        let button_label = if cut { "Move Here" } else { "Copy Here" };
+        dialog.add_response("cancel", "Cancel");
+        dialog.add_response(response, button_label);
+        dialog.set_response_appearance(response, adw::ResponseAppearance::Suggested);
+        dialog.set_close_response("cancel");
+        dialog.set_default_response(Some("cancel"));
+        let weak = Rc::downgrade(self);
+        dialog.connect_response(
+            None,
+            move |dialog: &adw::MessageDialog, selected: &str| {
+                if selected == response {
+                    if let Some(state) = weak.upgrade() {
+                        state.begin_operation(items.clone(), destination.clone(), cut, false);
+                    }
+                }
+                dialog.close();
+            },
+        );
+        dialog.present();
+    }
+
     fn extract_selected(self: &Rc<Self>) {
         let entries = self.selected_file_entries();
         if entries.len() != 1 {
@@ -6460,7 +6505,7 @@ fn attach_file_drop_target<F>(
             return false;
         };
         let cut = file_drop_action(&state) == gtk::gdk::DragAction::MOVE;
-        state.begin_operation(items, entry.file, cut, false);
+        state.confirm_file_drop(items, entry.file, entry.name, cut);
         true
     });
     row.add_controller(target);
